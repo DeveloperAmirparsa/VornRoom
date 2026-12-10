@@ -17,7 +17,7 @@ interface PublicLayoutProps {
 const THEME_OPTIONS = [
   { id: 'light', icon: Sun, fa: 'روشن', en: 'Light' },
   { id: 'dark', icon: Moon, fa: 'تاریک', en: 'Dark' },
-  { id: 'system', icon: Monitor, fa: 'سیستم', en: 'System' },
+  { id: 'system', icon: Monitor, fa: 'خود گوشی', en: 'System' },
 ] as const;
 
 export const PublicLayout: React.FC<PublicLayoutProps> = ({ children, onOpenAuth }) => {
@@ -239,7 +239,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children, onOpenAuth
               </div>
               <p className="hl-body max-w-[34rem]">
                 {isFa
-                  ? 'اتاق زنده برای کلاس، وبینار و جلسه تیمی: تخته سفید مشترک، حضور و غیاب با ساعت سرور و بلیط‌فروشی به تومان.'
+                  ? 'یک اتاق زنده برای کلاس، وبینار و جلسه تیمی: تخته سفید مشترک، حضور و غیاب با ساعت سرور و فروش بلیط به تومان.'
                   : 'A live room for classes, webinars and team meetings: shared whiteboard, server-timestamped attendance, and ticketing in Toman.'}
               </p>
             </div>
@@ -314,7 +314,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children, onOpenAuth
               <span className="mx-2" aria-hidden="true">
                 ·
               </span>
-              {isFa ? 'هوش مصنوعی فقط با اجازه میزبان' : 'AI only with host consent'}
+              {isFa ? 'فقط وقتی میزبان بخواد، هوش مصنوعی روشن می‌شه' : 'AI only with host consent'}
             </p>
           </div>
         </div>
