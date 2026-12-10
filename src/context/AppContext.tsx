@@ -1,6 +1,12 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
-import { auth, authFetch, logOut, signInWithGoogle } from '../lib/firebase.ts';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import type { User as FirebaseUser } from 'firebase/auth';
+import {
+  authFetch,
+  getCurrentUser,
+  logOut,
+  signInWithGoogle,
+  subscribeAuthState,
+} from '../lib/firebase.ts';
 import type { Locale, ThemeMode } from '../shared/i18n.ts';
 import type { OrganizationSummary, UserProfile } from '../shared/types.ts';
 
@@ -21,6 +27,8 @@ interface AppContextValue {
   refreshMe: () => Promise<void>;
   signIn: () => Promise<boolean>;
   signOut: () => Promise<void>;
+  /** Loads Firebase + starts the auth listener on demand (public pages defer it). */
+  ensureAuth: () => void;
   authError: string | null;
   clearAuthError: () => void;
 }
@@ -84,7 +92,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const refreshMe = useCallback(async () => {
-    if (!auth.currentUser) {
+    if (!getCurrentUser()) {
       setProfile(null);
       setOrganizations([]);
       return;
@@ -109,24 +117,69 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, []);
 
-  useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (u) => {
+  const authStartedRef = useRef(false);
+  const authUnsubRef = useRef<(() => void) | null>(null);
+
+  /**
+   * Firebase Auth is the single most expensive thing the client can start: the SDK
+   * plus a cross-origin auth iframe and its own scripts. Public pages do not need
+   * any of it to render, so the listener starts only when something actually needs
+   * auth state (dashboard/room routes, a returning signed-in visitor, first input,
+   * or a 4 s fallback).
+   */
+  const ensureAuth = useCallback(() => {
+    if (authStartedRef.current) return;
+    authStartedRef.current = true;
+    authUnsubRef.current = subscribeAuthState(async (u) => {
       setFirebaseUser(u);
-      if (u) {
-        await refreshMe();
-      } else {
-        setProfile(null);
-        setOrganizations([]);
+      try {
+        if (u) {
+          localStorage.setItem('fv_has_session', '1');
+          await refreshMe();
+        } else {
+          localStorage.removeItem('fv_has_session');
+          setProfile(null);
+          setOrganizations([]);
+        }
+      } finally {
+        setAuthLoading(false);
       }
-      setAuthLoading(false);
     });
-    return () => unsub();
   }, [refreshMe]);
+
+  useEffect(() => {
+    const path = window.location.pathname;
+    const needsAuth = path.startsWith('/dashboard') || path.startsWith('/room');
+    const hasSession = localStorage.getItem('fv_has_session') === '1';
+    if (needsAuth || hasSession || authStartedRef.current) {
+      ensureAuth();
+      return;
+    }
+
+    let timer = 0;
+    const start = () => {
+      cleanup();
+      ensureAuth();
+    };
+    const cleanup = () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('pointerdown', start);
+      window.removeEventListener('keydown', start);
+      window.removeEventListener('touchstart', start);
+    };
+    window.addEventListener('pointerdown', start, { once: true, passive: true });
+    window.addEventListener('keydown', start, { once: true });
+    window.addEventListener('touchstart', start, { once: true, passive: true });
+    timer = window.setTimeout(start, 4000);
+    return cleanup;
+  }, [ensureAuth, route]);
+
+  useEffect(() => () => authUnsubRef.current?.(), []);
 
   const setLocale = (loc: Locale) => {
     localStorage.setItem('fv_locale', loc);
     setLocaleState(loc);
-    if (auth.currentUser) {
+    if (getCurrentUser()) {
       void authFetch('/api/me/preferences', {
         method: 'PATCH',
         body: JSON.stringify({ preferredLocale: loc }),
@@ -137,7 +190,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const setTheme = (t: ThemeMode) => {
     localStorage.setItem('fv_theme', t);
     setThemeState(t);
-    if (auth.currentUser) {
+    if (getCurrentUser()) {
       void authFetch('/api/me/preferences', {
         method: 'PATCH',
         body: JSON.stringify({ preferredTheme: t }),
@@ -152,6 +205,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const signIn = async (): Promise<boolean> => {
     setAuthError(null);
+    ensureAuth();
     try {
       await signInWithGoogle();
       await refreshMe();
@@ -168,6 +222,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const signOut = async () => {
     await logOut();
+    localStorage.removeItem('fv_has_session');
     setProfile(null);
     setOrganizations([]);
     navigate('/');
@@ -195,6 +250,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         refreshMe,
         signIn,
         signOut,
+        ensureAuth,
         authError,
         clearAuthError: () => setAuthError(null),
       }}

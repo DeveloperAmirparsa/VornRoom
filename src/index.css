@@ -1,4 +1,4 @@
-@import "tailwindcss";
+﻿@import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
@@ -51,7 +51,12 @@
     background-color: var(--fv-canvas);
     color: var(--fv-ink);
     font-family: 'Vazirmatn', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-    scroll-behavior: smooth;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    html {
+      scroll-behavior: smooth;
+    }
   }
 
   html[dir="ltr"] {
@@ -116,19 +121,59 @@
 
 @supports (backdrop-filter: blur(12px)) {
   .fv-glass {
-    backdrop-filter: blur(22px) saturate(165%);
-    -webkit-backdrop-filter: blur(22px) saturate(165%);
+    backdrop-filter: blur(12px) saturate(145%);
   }
 
   .fv-glass-blue {
-    backdrop-filter: blur(20px) saturate(155%);
-    -webkit-backdrop-filter: blur(20px) saturate(155%);
+    backdrop-filter: blur(10px) saturate(140%);
   }
 
   .fv-solid-panel {
-    backdrop-filter: blur(18px) saturate(150%);
-    -webkit-backdrop-filter: blur(18px) saturate(150%);
+    backdrop-filter: blur(10px) saturate(135%);
   }
+
+  /* Only the high profile pays for the full cinematic frost. */
+  :root[data-perf="high"] .fv-glass {
+    backdrop-filter: blur(20px) saturate(165%);
+  }
+
+  :root[data-perf="high"] .fv-glass-blue,
+  :root[data-perf="high"] .fv-solid-panel {
+    backdrop-filter: blur(18px) saturate(155%);
+  }
+
+  :root[data-perf="low"] .fv-glass,
+  :root[data-perf="low"] .fv-glass-blue,
+  :root[data-perf="low"] .fv-solid-panel {
+    backdrop-filter: blur(5px) saturate(120%);
+  }
+
+  :root[data-perf="ultra"] .fv-glass,
+  :root[data-perf="ultra"] .fv-glass-blue,
+  :root[data-perf="ultra"] .fv-solid-panel {
+    backdrop-filter: none;
+  }
+}
+
+/* Opaque surfaces replace live blur on the cheapest profile. */
+:root[data-perf="ultra"] {
+  --fv-glass: rgba(255, 251, 244, 0.96);
+  --fv-glass-secondary: rgba(253, 244, 233, 0.96);
+  --fv-surface: #FFFCF5;
+  --fv-ice-blue: rgba(147, 80, 115, 0.08);
+  --fv-shadow:
+    0 1px 2px rgba(80, 45, 85, 0.10),
+    inset 0 1px 0 rgba(255, 255, 255, 0.7);
+}
+
+:root[data-perf="ultra"].dark {
+  --fv-glass: rgba(38, 18, 44, 0.97);
+  --fv-glass-secondary: rgba(52, 25, 60, 0.97);
+  --fv-surface: #221028;
+  --fv-ice-blue: rgba(147, 80, 115, 0.12);
+  --fv-shadow:
+    0 1px 2px rgba(7, 2, 10, 0.45),
+    inset 0 1px 0 rgba(248, 244, 233, 0.10);
 }
 
 /* Signature Violet Dusk Primary Button + Sheen */
@@ -200,17 +245,82 @@
 
 .vd-orb-a {
   animation: vdOrbFloatA 18s ease-in-out infinite;
-  will-change: transform;
 }
 
 .vd-orb-b {
   animation: vdOrbFloatB 24s ease-in-out infinite;
-  will-change: transform;
 }
 
 .vd-orb-c {
   animation: vdOrbFloatC 21s ease-in-out infinite;
+}
+
+/* The compositor hint is only worth its memory on profiles that actually animate. */
+:root[data-perf="high"] .vd-orb-a,
+:root[data-perf="high"] .vd-orb-b,
+:root[data-perf="high"] .vd-orb-c {
   will-change: transform;
+}
+
+/* Balanced: keep the signature drift, but slower and cheaper. */
+:root[data-perf="balanced"] .vd-orb-a,
+:root[data-perf="balanced"] .vd-orb-b,
+:root[data-perf="balanced"] .vd-orb-c {
+  animation-duration: 32s;
+}
+
+/* Low: a slow, subtle drift is enough; blur is reduced by the tier overrides below. */
+:root[data-perf="low"] .vd-orb-a,
+:root[data-perf="low"] .vd-orb-b,
+:root[data-perf="low"] .vd-orb-c {
+  animation-duration: 56s;
+  opacity: 0.5;
+}
+
+/* Ultra: static atmosphere. No continuous full-screen blur behind glass surfaces. */
+:root[data-perf="ultra"] .vd-orb-a,
+:root[data-perf="ultra"] .vd-orb-b,
+:root[data-perf="ultra"] .vd-orb-c {
+  animation: none;
+  opacity: 0.42;
+  filter: blur(42px) !important;
+  will-change: auto;
+}
+
+:root[data-perf="ultra"] .vd-orb-c {
+  display: none;
+}
+
+/* Never animate decorative layers while the tab is hidden. */
+:root[data-page-hidden="true"] .vd-orb-a,
+:root[data-page-hidden="true"] .vd-orb-b,
+:root[data-page-hidden="true"] .vd-orb-c,
+:root[data-page-hidden="true"] .portal-core-breathe,
+:root[data-page-hidden="true"] .portal-ray-sweep,
+:root[data-page-hidden="true"] .portal-scroll-cue {
+  animation-play-state: paused !important;
+}
+
+/* Tailwind backdrop-blur utilities (modal scrims, video chips) are also tiered. */
+:root[data-perf="ultra"] [class*="backdrop-blur"] {
+  backdrop-filter: none !important;
+}
+
+:root[data-perf="low"] [class*="backdrop-blur"] {
+  backdrop-filter: blur(4px) !important;
+}
+
+/* Large blurred glows (orbs on the cheapest profile) are softened to cheap gradients. */
+:root[data-perf="ultra"] [class*="blur-["] {
+  filter: blur(20px) !important;
+}
+
+/* Cheap shadows on ultra; depth comes from borders and colour instead. */
+:root[data-perf="ultra"] .shadow-lg,
+:root[data-perf="ultra"] .shadow-xl,
+:root[data-perf="ultra"] .shadow-2xl,
+:root[data-perf="ultra"] .shadow-md {
+  box-shadow: 0 1px 3px rgba(20, 8, 25, 0.14) !important;
 }
 
 .vd-surface-input {
@@ -304,7 +414,6 @@
 @supports (backdrop-filter: blur(12px)) {
   .portal-glass-card {
     backdrop-filter: blur(20px) saturate(155%);
-    -webkit-backdrop-filter: blur(20px) saturate(155%);
   }
 }
 

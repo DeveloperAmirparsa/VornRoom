@@ -45,6 +45,7 @@ import {
 import { AnimatePresence, motion } from 'motion/react';
 import { useApp } from '../context/AppContext.tsx';
 import { authFetch } from '../lib/firebase.ts';
+import { getPerformanceTier } from '../lib/performance.ts';
 import {
   attachEncodedReceiverTransform,
   attachEncodedSenderTransform,
@@ -69,6 +70,7 @@ import type {
 } from '../shared/types.ts';
 import { type BoardShape, WhiteboardCanvas } from './WhiteboardCanvas.tsx';
 import { VornLogoIcon } from './VornLogoIcon.tsx';
+import { PerformanceModeSelect } from './PerformanceModeSelect.tsx';
 
 function pickRecorderMime(candidates: string[]): string | undefined {
   if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') return undefined;
@@ -153,6 +155,48 @@ const ICE_SERVERS: RTCConfiguration = {
   iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
 };
 
+/**
+ * Device-adaptive capture budget. A P2P mesh multiplies every sender by the number of
+ * peers, so capping resolution/frame-rate on weak hardware is the single biggest win
+ * for encode CPU and uplink. The high profile keeps 720p30; the low profiles send a
+ * smaller, cheaper stream instead of dropping the call entirely.
+ */
+function cameraConstraintsForDevice(deviceId?: string): MediaTrackConstraints {
+  const tier = getPerformanceTier();
+  const preset =
+    tier === 'ultra'
+      ? { width: 480, height: 360, frameRate: 12 }
+      : tier === 'low'
+        ? { width: 640, height: 360, frameRate: 15 }
+        : tier === 'balanced'
+          ? { width: 960, height: 540, frameRate: 24 }
+          : { width: 1280, height: 720, frameRate: 30 };
+  const constraints: MediaTrackConstraints = {
+    width: { ideal: preset.width },
+    height: { ideal: preset.height },
+    frameRate: { ideal: preset.frameRate, max: preset.frameRate },
+  };
+  if (deviceId) constraints.deviceId = { exact: deviceId };
+  return constraints;
+}
+
+function audioConstraintsForDevice(deviceId?: string): MediaTrackConstraints {
+  const tier = getPerformanceTier();
+  const constraints: MediaTrackConstraints = {
+    echoCancellation: true,
+    noiseSuppression: tier !== 'ultra',
+    autoGainControl: true,
+  };
+  if (deviceId) constraints.deviceId = { exact: deviceId };
+  return constraints;
+}
+
+/** Upper bound for the video sender, per device profile. */
+function videoBitrateCapForDevice(): number {
+  const tier = getPerformanceTier();
+  return tier === 'ultra' ? 250 : tier === 'low' ? 450 : tier === 'balanced' ? 1000 : 1500;
+}
+
 const DuskAmbientOrbs: React.FC = () => (
   <div className="pointer-events-none fixed inset-0 overflow-hidden z-0" aria-hidden="true">
     <div
@@ -195,6 +239,8 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
   const [selectedCamId, setSelectedCamId] = useState('');
   const [selectedSpeakerId, setSelectedSpeakerId] = useState('');
   const [micLevel, setMicLevel] = useState(0);
+  const [netQuality, setNetQuality] = useState<{ downKbps: number; rttMs: number; lossPct: number } | null>(null);
+  const [speakingKey, setSpeakingKey] = useState<string | null>(null);
   const [deviceWarning, setDeviceWarning] = useState('');
   const [audioOnly, setAudioOnly] = useState(false);
 
@@ -291,6 +337,10 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
   const reconnectAttemptRef = useRef(0);
   const reconnectTimerRef = useRef<number | null>(null);
   const peerConnectionsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
+  const stateRefreshTimerRef = useRef<number | null>(null);
+  const targetVideoKbpsRef = useRef(videoBitrateCapForDevice());
+  const lastStatsRef = useRef<{ bytes: number; at: number } | null>(null);
+  const healthyStatsRef = useRef(0);
   const [remoteStreams, setRemoteStreams] = useState<Record<string, MediaStream>>({});
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const roomNoticeTimerRef = useRef<number | null>(null);
@@ -318,21 +368,58 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
     e2eeKeyRef.current = e2eeKey;
   }, [e2eeKey]);
 
+  // Incremental decryption cache: a 500-message room must not re-decrypt 500 messages
+  // when one new message arrives. Entries are keyed by id + body so edits re-decode.
+  const decodedCacheRef = useRef<
+    Map<string, { body: string; result: { text: string; encrypted: boolean; locked: boolean } }>
+  >(new Map());
+
+  useEffect(() => {
+    decodedCacheRef.current.clear();
+  }, [e2eeKey, locale]);
+
   useEffect(() => {
     let active = true;
-    const decodeAll = async () => {
-      const entries = await Promise.all(
-        chatMsgs.map(async (m) => {
-          if (m.deleted) return [m.id, { text: '', encrypted: false, locked: false }] as const;
-          const decoded = await decryptRoomText(e2eeKey, m.body, locale);
-          return [m.id, decoded] as const;
+    const decode = async () => {
+      const cache = decodedCacheRef.current;
+      const next: Record<string, { text: string; encrypted: boolean; locked: boolean }> = {};
+      const missing: ChatMsg[] = [];
+
+      for (const m of chatMsgs) {
+        if (m.deleted) {
+          next[m.id] = { text: '', encrypted: false, locked: false };
+          continue;
+        }
+        const cached = cache.get(m.id);
+        if (cached && cached.body === m.body) {
+          next[m.id] = cached.result;
+        } else {
+          missing.push(m);
+        }
+      }
+
+      const decodedMissing = await Promise.all(
+        missing.map(async (m) => {
+          const result = await decryptRoomText(e2eeKey, m.body, locale);
+          return [m.id, { body: m.body, result }] as const;
         }),
       );
-      if (active) {
-        setDecryptedChatMap(Object.fromEntries(entries));
+
+      if (!active) return;
+      for (const [id, entry] of decodedMissing) {
+        cache.set(id, entry);
+        next[id] = entry.result;
       }
+
+      // Drop cache entries for messages no longer present, so long rooms do not grow.
+      if (cache.size > chatMsgs.length * 2 + 50) {
+        const liveIds = new Set(chatMsgs.map((m) => m.id));
+        for (const id of cache.keys()) if (!liveIds.has(id)) cache.delete(id);
+      }
+
+      setDecryptedChatMap(next);
     };
-    void decodeAll();
+    void decode();
     return () => {
       active = false;
     };
@@ -417,8 +504,8 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
       }
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
-          audio: selectedMicId ? { deviceId: { exact: selectedMicId } } : true,
-          video: audioOnly ? false : selectedCamId ? { deviceId: { exact: selectedCamId } } : true,
+          audio: audioConstraintsForDevice(selectedMicId),
+          video: audioOnly ? false : cameraConstraintsForDevice(selectedCamId),
         });
         if (!active) {
           stream.getTracks().forEach((tr) => tr.stop());
@@ -445,11 +532,18 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
           analyser.fftSize = 256;
           source.connect(analyser);
           const dataArray = new Uint8Array(analyser.frequencyBinCount);
+          let lastPaint = 0;
           const tick = () => {
             if (!active) return;
-            analyser.getByteFrequencyData(dataArray);
-            const avg = dataArray.reduce((a, b) => a + b, 0) / dataArray.length;
-            setMicLevel(Math.min(100, Math.round((avg / 90) * 100)));
+            const now = performance.now();
+            // 60 Hz React updates on a pre-join screen are pure waste; ~10 Hz is enough
+            // for a level meter and keeps weak devices responsive.
+            if (now - lastPaint > 100) {
+              lastPaint = now;
+              analyser.getByteFrequencyData(dataArray);
+              const avg = dataArray.reduce((a, b) => a + b, 0) / dataArray.length;
+              setMicLevel(Math.min(100, Math.round((avg / 90) * 100)));
+            }
             rafId = requestAnimationFrame(tick);
           };
           tick();
@@ -677,7 +771,14 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
             case 'polls:changed':
             case 'breakouts:changed':
             case 'assets:changed': {
-              void loadRoomState();
+              // A burst of these events (e.g. host edits a poll) is coalesced into one
+              // state fetch instead of one full fetch per event.
+              if (stateRefreshTimerRef.current === null) {
+                stateRefreshTimerRef.current = window.setTimeout(() => {
+                  stateRefreshTimerRef.current = null;
+                  void loadRoomState();
+                }, 250);
+              }
               break;
             }
             case 'session:updated': {
@@ -854,6 +955,10 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
     return () => {
       closedByUser = true;
       if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
+      if (stateRefreshTimerRef.current) {
+        window.clearTimeout(stateRefreshTimerRef.current);
+        stateRefreshTimerRef.current = null;
+      }
       wsRef.current?.close();
     };
   }, [roomToken, loadRoomState, createOrGetPeer, isFa]);
@@ -889,6 +994,118 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
       }
     }
   }, [roomToken, waitingInLobby, me, wsStatus, participants, createOrGetPeer]);
+
+  // WebRTC quality monitoring + adaptive sender bitrate.
+  // Runs every 5 s over the existing peer connections: reads inbound bitrate / RTT /
+  // packet loss from getStats(), detects the loudest remote speaker for the tile ring,
+  // and lowers the video sender cap when the link degrades (with hysteresis on recovery).
+  useEffect(() => {
+    if (!roomToken) return;
+    let cancelled = false;
+    const cap = videoBitrateCapForDevice();
+
+    const applyVideoBitrate = (kbps: number) => {
+      peerConnectionsRef.current.forEach((pc) => {
+        for (const sender of pc.getSenders()) {
+          if (sender.track?.kind !== 'video') continue;
+          try {
+            const params = sender.getParameters();
+            if (!params.encodings || params.encodings.length === 0) params.encodings = [{}];
+            for (const encoding of params.encodings) encoding.maxBitrate = Math.round(kbps * 1000);
+            void sender.setParameters(params).catch(() => {});
+          } catch {
+            /* sender not negotiated yet */
+          }
+        }
+      });
+    };
+
+    const sample = async () => {
+      const peers = Array.from(peerConnectionsRef.current.entries());
+      if (peers.length === 0) return;
+      const results = await Promise.all(
+        peers.map(async ([key, pc]) => {
+          try {
+            return [key, await pc.getStats()] as const;
+          } catch {
+            return [key, null] as const;
+          }
+        }),
+      );
+      if (cancelled) return;
+
+      let bytes = 0;
+      let packetsLost = 0;
+      let packetsReceived = 0;
+      let rttMs = 0;
+      let speaking: string | null = null;
+      let maxAudioLevel = 0;
+
+      for (const [key, stats] of results) {
+        if (!stats) continue;
+        let peerAudioLevel = 0;
+        stats.forEach((report) => {
+          const r = report as unknown as Record<string, number | string | boolean>;
+          if (report.type === 'inbound-rtp') {
+            bytes += Number(r['bytesReceived'] || 0);
+            packetsReceived += Number(r['packetsReceived'] || 0);
+            packetsLost += Number(r['packetsLost'] || 0);
+            if (r['kind'] === 'audio') {
+              peerAudioLevel = Math.max(peerAudioLevel, Number(r['audioLevel'] || 0));
+            }
+          } else if (
+            report.type === 'candidate-pair' &&
+            (r['selected'] === true || r['nominated'] === true) &&
+            r['state'] === 'succeeded'
+          ) {
+            rttMs = Math.max(rttMs, Number(r['currentRoundTripTime'] || 0) * 1000);
+          }
+        });
+        if (peerAudioLevel > 0.02 && peerAudioLevel > maxAudioLevel) {
+          maxAudioLevel = peerAudioLevel;
+          speaking = key;
+        }
+      }
+
+      const now = performance.now();
+      const previous = lastStatsRef.current;
+      const downKbps =
+        previous && now > previous.at
+          ? Math.max(0, Math.round(((bytes - previous.bytes) * 8) / (now - previous.at)))
+          : 0;
+      lastStatsRef.current = { bytes, at: now };
+
+      const lossPct =
+        packetsReceived + packetsLost > 0 ? (packetsLost / (packetsReceived + packetsLost)) * 100 : 0;
+
+      setNetQuality({ downKbps, rttMs: Math.round(rttMs), lossPct: Math.round(lossPct * 10) / 10 });
+      setSpeakingKey(speaking);
+
+      let target = targetVideoKbpsRef.current;
+      if (lossPct > 5 || rttMs > 400) {
+        target = Math.max(150, Math.round(target * 0.75));
+        healthyStatsRef.current = 0;
+      } else if (lossPct < 1 && rttMs > 0 && rttMs < 180) {
+        healthyStatsRef.current += 1;
+        if (healthyStatsRef.current >= 3) {
+          target = Math.min(cap, Math.round(target * 1.15 + 50));
+          healthyStatsRef.current = 0;
+        }
+      } else {
+        healthyStatsRef.current = 0;
+      }
+      if (target !== targetVideoKbpsRef.current) {
+        targetVideoKbpsRef.current = target;
+      }
+      applyVideoBitrate(target);
+    };
+
+    const id = window.setInterval(() => void sample(), 5000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [roomToken]);
 
   // Lobby auto-poll fallback while waiting
   useEffect(() => {
@@ -975,7 +1192,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
     if (next && (!localStreamRef.current || localStreamRef.current.getAudioTracks().length === 0)) {
       try {
         const audioStream = await navigator.mediaDevices.getUserMedia({
-          audio: selectedMicId ? { deviceId: { exact: selectedMicId } } : true,
+          audio: audioConstraintsForDevice(selectedMicId),
         });
         const track = audioStream.getAudioTracks()[0];
         if (track) {
@@ -1012,7 +1229,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
     if (next && (!localStreamRef.current || localStreamRef.current.getVideoTracks().length === 0)) {
       try {
         const camStream = await navigator.mediaDevices.getUserMedia({
-          video: selectedCamId ? { deviceId: { exact: selectedCamId } } : true,
+          video: cameraConstraintsForDevice(selectedCamId),
         });
         const vTrack = camStream.getVideoTracks()[0];
         if (vTrack) {
@@ -1814,6 +2031,13 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
                   ))}
                 </select>
               </div>
+
+              <div className="flex items-center justify-between gap-3 pt-1 border-t border-[var(--fv-border)]">
+                <span className="text-[11px] text-[var(--fv-muted)]">
+                  {isFa ? 'برای لپ‌تاپ قدیمی یا اینترنت ضعیف، کم‌مصرف را انتخاب کنید.' : 'On older laptops or weak networks, pick Low power.'}
+                </span>
+                <PerformanceModeSelect compact />
+              </div>
             </div>
           </motion.div>
 
@@ -2161,9 +2385,19 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
                 {isFa ? 'کیفیت:' : 'Bandwidth profile:'}{' '}
                 <strong>{audioOnly ? (isFa ? 'فقط صدا' : 'Audio-Only') : isFa ? 'عادی' : 'Adaptive AV'}</strong>
               </span>
+              {netQuality && (
+                <span>
+                  {isFa ? 'شبکه:' : 'Network:'}{' '}
+                  <strong>
+                    {netQuality.downKbps} kbps · {netQuality.rttMs} ms · {netQuality.lossPct}%{' '}
+                    {isFa ? 'افت' : 'loss'}
+                  </strong>
+                </span>
+              )}
               <span>
                 {isFa ? 'اتصال‌های همتا:' : 'Peer streams:'} {Object.keys(remoteStreams).length}
               </span>
+              <PerformanceModeSelect compact />
             </div>
             <button
               type="button"
@@ -2451,7 +2685,11 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
                         return (
                           <div
                             key={p.id}
-                            className="relative min-h-0 min-w-0 w-full h-full rounded-[20px] overflow-hidden bg-[#140819]/90 backdrop-blur-xl border border-[#F6DBC0]/45 ring-1 ring-[#935073]/30 flex items-center justify-center shadow-lg"
+                            className={`relative min-h-0 min-w-0 w-full h-full rounded-[20px] overflow-hidden bg-[#140819]/90 backdrop-blur-xl border border-[#F6DBC0]/45 ring-1 flex items-center justify-center shadow-lg transition-shadow ${
+                              speakingKey === p.participantKey
+                                ? 'ring-2 ring-emerald-400 shadow-[0_0_0_1px_rgba(52,211,153,0.5)]'
+                                : 'ring-[#935073]/30'
+                            }`}
                           >
                             {showLocalCam ? (
                               <video
@@ -2514,7 +2752,11 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
                           return (
                             <div
                               key={p.id}
-                              className="relative min-h-0 min-w-0 w-full h-full rounded-[16px] overflow-hidden bg-[#140819]/90 border border-white/10 flex items-center justify-center"
+                              className={`relative min-h-0 min-w-0 w-full h-full rounded-[16px] overflow-hidden bg-[#140819]/90 border flex items-center justify-center transition-shadow ${
+                                speakingKey === p.participantKey
+                                  ? 'border-emerald-400/80 ring-2 ring-emerald-400'
+                                  : 'border-white/10'
+                              }`}
                             >
                               {showLocalCam ? (
                                 <video
@@ -2570,9 +2812,11 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
                           initial={{ opacity: 0, scale: 0.96 }}
                           animate={{ opacity: 1, scale: 1 }}
                           className={`relative min-h-0 min-w-0 w-full h-full rounded-[18px] overflow-hidden bg-[#140819]/90 backdrop-blur-xl border flex items-center justify-center shadow-lg ${
-                            p.role === 'host'
-                              ? 'border-[#F6DBC0]/45 ring-1 ring-[#935073]/30'
-                              : 'border-white/10'
+                            speakingKey === p.participantKey
+                              ? 'border-emerald-400/80 ring-2 ring-emerald-400'
+                              : p.role === 'host'
+                                ? 'border-[#F6DBC0]/45 ring-1 ring-[#935073]/30'
+                                : 'border-white/10'
                           }`}
                         >
                           {showLocalCam ? (

@@ -1,24 +1,65 @@
-/**
+﻿/**
  * @license
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
-import { motion } from 'motion/react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
+import { MotionConfig, motion } from 'motion/react';
 import { AppProvider, useApp } from './context/AppContext.tsx';
 import { AuthModal, WorkspaceOnboarding } from './components/AuthAndOnboarding.tsx';
-import { LiveRoom } from './components/LiveRoom.tsx';
 import { NotFoundPage } from './components/NotFoundPage.tsx';
-import { OrganizerDashboard } from './components/OrganizerDashboard.tsx';
 import { PublicLayout } from './components/PublicLayout.tsx';
 import { PublicPages } from './components/PublicPages.tsx';
+import {
+  getPerformanceState,
+  getPerformanceTier,
+  subscribePerformance,
+} from './lib/performance.ts';
+
+// Route-level boundaries. The landing page and the shell stay in the initial graph;
+// the live-room engine and the dashboard (8 tabs + charts) load on demand.
+const LiveRoom = lazy(() =>
+  import('./components/LiveRoom.tsx').then((m) => ({ default: m.LiveRoom })),
+);
+const OrganizerDashboard = lazy(() =>
+  import('./components/OrganizerDashboard.tsx').then((m) => ({ default: m.OrganizerDashboard })),
+);
 
 const PUBLIC_ROUTES = new Set(['/', '/classes', '/webinars', '/pricing', '/help', '/about']);
 
+/** A deliberately plain fallback: no blur, no motion, paints instantly on weak GPUs. */
+const RouteFallback: React.FC = () => {
+  const { locale } = useApp();
+  return (
+    <div
+      className="min-h-[100dvh] bg-[var(--fv-canvas)] text-[var(--fv-muted)] flex items-center justify-center p-6"
+      role="status"
+      aria-live="polite"
+    >
+      <div className="flex items-center gap-3 text-sm">
+        <span className="w-2.5 h-2.5 rounded-full bg-[#935073] animate-pulse" aria-hidden="true" />
+        <span>{locale === 'fa' ? 'Ø¯Ø± Ø­Ø§Ù„ Ø¨Ø§Ø±Ú¯Ø°Ø§Ø±ÛŒ...' : 'Loading...'}</span>
+      </div>
+    </div>
+  );
+};
+
+/** Keeps Motion low-motion on the cheapest profiles without touching component code. */
+const AdaptiveMotion: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [state, setState] = useState(() => getPerformanceState());
+  useEffect(() => subscribePerformance(setState), []);
+  const reducedMotion = state.reducedMotion || getPerformanceTier() === 'ultra' ? 'always' : 'user';
+  return <MotionConfig reducedMotion={reducedMotion}>{children}</MotionConfig>;
+};
+
 const AppRouter: React.FC = () => {
-  const { locale, route, navigate, firebaseUser, authLoading, organizations } = useApp();
+  const { locale, route, navigate, firebaseUser, authLoading, organizations, ensureAuth } = useApp();
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const isFa = locale === 'fa';
+  const openAuth = () => {
+    ensureAuth();
+    setAuthModalOpen(true);
+  };
 
   const rawPathname = route.split('?')[0] || '/';
   const pathname = rawPathname.length > 1 && rawPathname.endsWith('/') ? rawPathname.slice(0, -1) : rawPathname;
@@ -29,15 +70,15 @@ const AppRouter: React.FC = () => {
     const sessionId = segments[0] || '';
     if (!sessionId || segments.length > 1) {
       return (
-        <PublicLayout onOpenAuth={() => setAuthModalOpen(true)}>
-          <NotFoundPage onOpenAuth={() => setAuthModalOpen(true)} />
+        <PublicLayout onOpenAuth={openAuth}>
+          <NotFoundPage onOpenAuth={openAuth} />
           <AuthModal open={authModalOpen} onClose={() => setAuthModalOpen(false)} />
         </PublicLayout>
       );
     }
     return (
       <>
-        <LiveRoom sessionId={sessionId} onOpenAuth={() => setAuthModalOpen(true)} />
+        <LiveRoom sessionId={sessionId} onOpenAuth={openAuth} />
         <AuthModal open={authModalOpen} onClose={() => setAuthModalOpen(false)} />
       </>
     );
@@ -51,21 +92,17 @@ const AppRouter: React.FC = () => {
             <div className="vd-orb-a absolute -top-24 start-1/4 w-96 h-96 rounded-full bg-[#935073]/25 blur-[110px]" />
             <div className="vd-orb-b absolute -bottom-24 end-1/4 w-96 h-96 rounded-full bg-[#F6DBC0]/35 dark:bg-[#502D55]/40 blur-[120px]" />
           </div>
-          <motion.div
-            initial={{ opacity: 0, scale: 0.96 }}
-            animate={{ opacity: 1, scale: 1 }}
-            className="fv-glass rounded-[24px] px-8 py-6 text-sm text-[var(--fv-muted)] flex items-center gap-3"
-          >
+          <div className="fv-glass rounded-[24px] px-8 py-6 text-sm text-[var(--fv-muted)] flex items-center gap-3">
             <span className="w-2.5 h-2.5 rounded-full bg-[#935073] animate-ping" />
-            <span>{isFa ? 'در حال آماده‌سازی پنل...' : 'Loading workspace...'}</span>
-          </motion.div>
+            <span>{isFa ? 'Ø¯Ø± Ø­Ø§Ù„ Ø¢Ù…Ø§Ø¯Ù‡â€ŒØ³Ø§Ø²ÛŒ Ù¾Ù†Ù„...' : 'Loading workspace...'}</span>
+          </div>
         </div>
       );
     }
 
     if (!firebaseUser) {
       return (
-        <PublicLayout onOpenAuth={() => setAuthModalOpen(true)}>
+        <PublicLayout onOpenAuth={openAuth}>
           <div className="max-w-lg mx-auto px-4 py-20 text-center">
             <motion.div
               initial={{ opacity: 0, y: 18 }}
@@ -73,27 +110,27 @@ const AppRouter: React.FC = () => {
               className="fv-glass rounded-[28px] p-8 space-y-5"
             >
               <h1 className="text-2xl font-bold">
-                {isFa ? 'برای دیدن داشبورد وارد شوید' : 'Sign in to access your dashboard'}
+                {isFa ? 'Ø¨Ø±Ø§ÛŒ Ø¯ÛŒØ¯Ù† Ø¯Ø§Ø´Ø¨ÙˆØ±Ø¯ ÙˆØ§Ø±Ø¯ Ø´ÙˆÛŒØ¯' : 'Sign in to access your dashboard'}
               </h1>
               <p className="text-sm text-[var(--fv-muted)]">
                 {isFa
-                  ? 'با حساب خود وارد شوید تا کلاس‌ها و سازمان خود را مدیریت کنید.'
+                  ? 'Ø¨Ø§ Ø­Ø³Ø§Ø¨ Ø®ÙˆØ¯ ÙˆØ§Ø±Ø¯ Ø´ÙˆÛŒØ¯ ØªØ§ Ú©Ù„Ø§Ø³â€ŒÙ‡Ø§ Ùˆ Ø³Ø§Ø²Ù…Ø§Ù† Ø®ÙˆØ¯ Ø±Ø§ Ù…Ø¯ÛŒØ±ÛŒØª Ú©Ù†ÛŒØ¯.'
                   : 'Sign in with your account to manage your classrooms and workspace.'}
               </p>
               <div className="flex items-center justify-center gap-3">
                 <button
                   type="button"
-                  onClick={() => setAuthModalOpen(true)}
+                  onClick={openAuth}
                   className="h-11 px-6 rounded-[14px] vd-btn-primary text-sm font-semibold cursor-pointer"
                 >
-                  {isFa ? 'ورود' : 'Sign In'}
+                  {isFa ? 'ÙˆØ±ÙˆØ¯' : 'Sign In'}
                 </button>
                 <button
                   type="button"
                   onClick={() => navigate('/')}
                   className="h-11 px-5 rounded-[14px] fv-glass-blue text-sm cursor-pointer"
                 >
-                  {isFa ? 'صفحه اصلی' : 'Home'}
+                  {isFa ? 'ØµÙØ­Ù‡ Ø§ØµÙ„ÛŒ' : 'Home'}
                 </button>
               </div>
             </motion.div>
@@ -112,16 +149,16 @@ const AppRouter: React.FC = () => {
 
   if (!PUBLIC_ROUTES.has(pathname)) {
     return (
-      <PublicLayout onOpenAuth={() => setAuthModalOpen(true)}>
-        <NotFoundPage onOpenAuth={() => setAuthModalOpen(true)} />
+      <PublicLayout onOpenAuth={openAuth}>
+        <NotFoundPage onOpenAuth={openAuth} />
         <AuthModal open={authModalOpen} onClose={() => setAuthModalOpen(false)} />
       </PublicLayout>
     );
   }
 
   return (
-    <PublicLayout onOpenAuth={() => setAuthModalOpen(true)}>
-      <PublicPages onOpenAuth={() => setAuthModalOpen(true)} />
+    <PublicLayout onOpenAuth={openAuth}>
+      <PublicPages onOpenAuth={openAuth} />
       <AuthModal open={authModalOpen} onClose={() => setAuthModalOpen(false)} />
     </PublicLayout>
   );
@@ -130,7 +167,12 @@ const AppRouter: React.FC = () => {
 export default function App() {
   return (
     <AppProvider>
-      <AppRouter />
+      <AdaptiveMotion>
+        <Suspense fallback={<RouteFallback />}>
+          <AppRouter />
+        </Suspense>
+      </AdaptiveMotion>
     </AppProvider>
   );
 }
+

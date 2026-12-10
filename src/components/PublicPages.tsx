@@ -160,14 +160,23 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
   const [copiedCode, setCopiedCode] = useState(false);
 
   useEffect(() => {
+    // Plans are only rendered on /pricing; do not pay for this request on the landing
+    // page, /classes, /webinars, /help or /about.
+    if (path !== '/pricing') return;
+    let cancelled = false;
     fetch('/api/public/plans')
       .then((r) => r.json())
       .then((d) => {
-        if (Array.isArray(d.plans)) setPlans(d.plans);
+        if (!cancelled && Array.isArray(d.plans)) setPlans(d.plans);
       })
       .catch(() => {})
-      .finally(() => setPlansLoading(false));
-  }, []);
+      .finally(() => {
+        if (!cancelled) setPlansLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [path]);
 
   const openCheckoutForWebinar = (w: PublicWebinarItem) => {
     setCheckoutWebinar(w);
@@ -441,12 +450,22 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
             className="lg:col-span-6"
           >
             <div className="h-full rounded-[28px] p-2 fv-glass">
-              <img
-                src="/src/assets/images/usecase_online_class_1796888176064.jpg"
-                alt={isFa ? 'کلاس آنلاین VornRoom' : 'Instructor teaching on digital pen display'}
-                referrerPolicy="no-referrer"
-                className="w-full h-full rounded-[22px] object-cover min-h-[300px]"
-              />
+              <picture className="block w-full h-full">
+                <source
+                  type="image/webp"
+                  srcSet="/assets/images/usecase_online_class-480.webp 480w, /assets/images/usecase_online_class-800.webp 800w, /assets/images/usecase_online_class-1200.webp 1200w"
+                  sizes="(min-width: 1024px) 560px, (min-width: 768px) 90vw, 92vw"
+                />
+                <img
+                  src="/assets/images/usecase_online_class-1200.jpg"
+                  alt={isFa ? 'کلاس آنلاین VornRoom' : 'Instructor teaching on digital pen display'}
+                  width={1200}
+                  height={896}
+                  loading="lazy"
+                  decoding="async"
+                  className="w-full h-full rounded-[22px] object-cover min-h-[300px]"
+                />
+              </picture>
             </div>
           </motion.div>
         </div>
@@ -541,12 +560,22 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
             className="lg:col-span-6"
           >
             <div className="h-full rounded-[28px] p-2 fv-glass-blue">
-              <img
-                src="/src/assets/images/usecase_webinar_stage_1796888176177.jpg"
-                alt={isFa ? 'استودیو وبینار VornRoom' : 'Webinar broadcast studio desk'}
-                referrerPolicy="no-referrer"
-                className="w-full h-full rounded-[22px] object-cover min-h-[300px]"
-              />
+              <picture className="block w-full h-full">
+                <source
+                  type="image/webp"
+                  srcSet="/assets/images/usecase_webinar_stage-480.webp 480w, /assets/images/usecase_webinar_stage-800.webp 800w, /assets/images/usecase_webinar_stage-1200.webp 1200w"
+                  sizes="(min-width: 1024px) 560px, (min-width: 768px) 90vw, 92vw"
+                />
+                <img
+                  src="/assets/images/usecase_webinar_stage-1200.jpg"
+                  alt={isFa ? 'استودیو وبینار VornRoom' : 'Webinar broadcast studio desk'}
+                  width={1200}
+                  height={896}
+                  loading="lazy"
+                  decoding="async"
+                  className="w-full h-full rounded-[22px] object-cover min-h-[300px]"
+                />
+              </picture>
             </div>
           </motion.div>
         </div>
@@ -1352,12 +1381,22 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
             className="lg:col-span-6"
           >
             <div className="h-full rounded-[28px] p-2 fv-glass">
-              <img
-                src="/src/assets/images/about_team_studio_1796888176927.jpg"
-                alt={isFa ? 'تیم VornRoom' : 'VornRoom engineering studio'}
-                referrerPolicy="no-referrer"
-                className="w-full h-full rounded-[22px] object-cover min-h-[280px]"
-              />
+              <picture className="block w-full h-full">
+                <source
+                  type="image/webp"
+                  srcSet="/assets/images/about_team_studio-640.webp 640w, /assets/images/about_team_studio-960.webp 960w, /assets/images/about_team_studio-1376.webp 1376w"
+                  sizes="(min-width: 1024px) 560px, (min-width: 768px) 90vw, 92vw"
+                />
+                <img
+                  src="/assets/images/about_team_studio-1376.jpg"
+                  alt={isFa ? 'تیم VornRoom' : 'VornRoom engineering studio'}
+                  width={1376}
+                  height={768}
+                  loading="lazy"
+                  decoding="async"
+                  className="w-full h-full rounded-[22px] object-cover min-h-[280px]"
+                />
+              </picture>
             </div>
           </motion.div>
         </div>
@@ -1496,12 +1535,23 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
             className="lg:col-span-6"
           >
             <div className="h-full rounded-[28px] p-2.5 fv-glass">
-              <img
-                src="/src/assets/images/hero_persian_classroom_1796888175272.jpg"
-                alt={isFa ? 'استودیو کلاس آنلاین VornRoom' : 'VornRoom online learning studio'}
-                referrerPolicy="no-referrer"
-                className="w-full h-full rounded-[22px] object-cover min-h-[320px]"
-              />
+              <picture className="block w-full h-full">
+                <source
+                  type="image/webp"
+                  srcSet="/assets/images/hero_persian_classroom-640.webp 640w, /assets/images/hero_persian_classroom-960.webp 960w, /assets/images/hero_persian_classroom-1376.webp 1376w"
+                  sizes="(min-width: 1024px) 560px, (min-width: 768px) 90vw, 92vw"
+                />
+                <img
+                  src="/assets/images/hero_persian_classroom-1376.jpg"
+                  alt={isFa ? 'استودیو کلاس آنلاین VornRoom' : 'VornRoom online learning studio'}
+                  width={1376}
+                  height={768}
+                  loading="eager"
+                  fetchPriority="high"
+                  decoding="async"
+                  className="w-full h-full rounded-[22px] object-cover min-h-[320px]"
+                />
+              </picture>
             </div>
           </motion.div>
         </div>

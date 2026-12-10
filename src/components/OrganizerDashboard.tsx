@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   BarChart3,
@@ -44,6 +44,7 @@ import type {
   WebinarTicketTier,
 } from '../shared/types.ts';
 import { VornLogoIcon } from './VornLogoIcon.tsx';
+import { PerformanceModeSelect } from './PerformanceModeSelect.tsx';
 
 type DashTab =
   | 'sessions'
@@ -82,6 +83,10 @@ export const OrganizerDashboard: React.FC = () => {
   const [recordings, setRecordings] = useState<any[]>([]);
   const [aiArtifacts, setAiArtifacts] = useState<any[]>([]);
   const [aiSearchQuery, setAiSearchQuery] = useState('');
+  // Kept in a ref so the tab loader can read the latest query without re-creating the
+  // callback (and therefore re-fetching every tab) on each keystroke.
+  const aiSearchRef = useRef('');
+  aiSearchRef.current = aiSearchQuery;
   const [billingData, setBillingData] = useState<{
     currentPlan: PlanRecord | null;
     plans: PlanRecord[];
@@ -230,7 +235,7 @@ export const OrganizerDashboard: React.FC = () => {
             ? authFetch(`/api/orgs/${activeOrg.id}/recordings`)
             : Promise.resolve(null),
           hasCap(CAPABILITIES.AI_VIEW)
-            ? authFetch(`/api/orgs/${activeOrg.id}/ai/artifacts?q=${encodeURIComponent(aiSearchQuery)}`)
+            ? authFetch(`/api/orgs/${activeOrg.id}/ai/artifacts?q=${encodeURIComponent(aiSearchRef.current)}`)
             : Promise.resolve(null),
         ]);
         if (recRes && recRes.ok) {
@@ -276,11 +281,38 @@ export const OrganizerDashboard: React.FC = () => {
       console.error('Load tab data error:', err);
       setErrorMsg(isFa ? 'اطلاعات این بخش بارگذاری نشد.' : 'Unable to load section data.');
     }
-  }, [activeOrg, tab, aiSearchQuery, memberRoleId, profile?.isSuperAdmin, isFa]);
+  }, [activeOrg, tab, memberRoleId, profile?.isSuperAdmin, isFa]);
 
   useEffect(() => {
     void loadTabData();
   }, [loadTabData]);
+
+  // Debounced transcript search: only the artifact request re-runs, not the whole tab.
+  const [aiQueryDebounced, setAiQueryDebounced] = useState('');
+  useEffect(() => {
+    const id = window.setTimeout(() => setAiQueryDebounced(aiSearchQuery), 350);
+    return () => window.clearTimeout(id);
+  }, [aiSearchQuery]);
+
+  const firstAiSearch = useRef(true);
+  useEffect(() => {
+    if (firstAiSearch.current) {
+      firstAiSearch.current = false;
+      return;
+    }
+    if (tab !== 'recordings' || !activeOrg) return;
+    if (!activeOrg.capabilities.includes(CAPABILITIES.AI_VIEW as never)) return;
+    let cancelled = false;
+    authFetch(`/api/orgs/${activeOrg.id}/ai/artifacts?q=${encodeURIComponent(aiQueryDebounced)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!cancelled && d) setAiArtifacts(d.artifacts || []);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [aiQueryDebounced, tab, activeOrg]);
 
   const handleCreateSession = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -893,6 +925,8 @@ export const OrganizerDashboard: React.FC = () => {
               <span>{isFa ? 'EN' : 'FA'}</span>
             </button>
           </div>
+
+          <PerformanceModeSelect />
 
           <button
             type="button"

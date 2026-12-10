@@ -2,6 +2,7 @@ import http from 'node:http';
 import path from 'node:path';
 import dotenv from 'dotenv';
 import express from 'express';
+import compression from 'compression';
 import { createServer as createViteServer } from 'vite';
 import { registerRoutes } from './src/server/routes.ts';
 import { attachWebSocketGateway } from './src/server/ws.ts';
@@ -46,8 +47,44 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir));
+
+    // Compress text assets on the fly (gzip/br depending on Accept-Encoding). JSON API
+    // responses are told to skip this via the threshold and filter below.
+    app.use(
+      compression({
+        threshold: 1024,
+        filter: (req, res) => {
+          if (req.headers['x-no-compression']) return false;
+          return compression.filter(req, res);
+        },
+      }),
+    );
+
+    const isHashedAsset = (rel: string) =>
+      rel.startsWith('assets/') && /-[A-Za-z0-9_-]{8,}\.(?:js|css|woff2?)$/.test(rel);
+
+    app.use(
+      express.static(distDir, {
+        index: false,
+        etag: true,
+        lastModified: true,
+        setHeaders: (res, filePath) => {
+          const rel = path.relative(distDir, filePath).split(path.sep).join('/');
+          if (isHashedAsset(rel)) {
+            // Filename contains a content hash: cache forever.
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else if (/\.(?:webp|avif|jpe?g|png|svg|woff2?|ttf)$/i.test(rel)) {
+            res.setHeader('Cache-Control', 'public, max-age=2592000');
+          } else {
+            res.setHeader('Cache-Control', 'public, max-age=3600');
+          }
+        },
+      }),
+    );
+
     app.get('*', (_req, res) => {
+      // The HTML shell points at hashed bundles, so it must always be revalidated.
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.resolve(distDir, 'index.html'));
     });
   }

@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { useApp } from '../context/AppContext.tsx';
 import { COPY } from '../shared/i18n.ts';
 import { VornLogoIcon } from './VornLogoIcon.tsx';
+import { PerformanceModeSelect } from './PerformanceModeSelect.tsx';
 
 interface PublicLayoutProps {
   children: React.ReactNode;
@@ -184,6 +185,8 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children, onOpenAuth
                 <Globe className="w-3.5 h-3.5 text-[#935073] dark:text-[#F6DBC0]" />
                 <span>{locale === 'fa' ? 'English (LTR)' : 'فارسی (RTL)'}</span>
               </button>
+
+              <PerformanceModeSelect compact />
             </div>
           </div>
 
