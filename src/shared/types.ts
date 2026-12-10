@@ -1,27 +1,126 @@
-import type { Capability, SessionTemplate } from './capabilities.ts';
+import type { Capability, PlatformPermission, PlatformRole, SessionTemplate } from './capabilities.ts';
 
 export type JoinPolicy = 'open_link' | 'invite_only' | 'password' | 'authenticated' | 'host_approval';
+
+export type UserAccountStatus = 'active' | 'suspended' | 'locked' | 'deactivated' | 'deleted';
 
 export interface UserProfile {
   id: number;
   uuid: string;
   uid: string;
+  username: string | null;
   email: string;
   displayName: string;
+  firstName?: string | null;
+  lastName?: string | null;
+  phone?: string | null;
   avatarUrl: string | null;
   preferredLocale: 'fa' | 'en';
   preferredTheme: 'light' | 'dark' | 'system';
   isSuperAdmin: boolean;
+  platformRole: PlatformRole;
+  platformPermissions: PlatformPermission[];
+  status: UserAccountStatus;
+  mustChangePassword?: boolean;
+  mfaEnabled?: boolean;
+  isGuest?: boolean;
+  guestExpiresAt?: string | null;
+  lastLoginAt?: string | null;
+  createdAt?: string;
+}
+
+export interface UserSessionRecord {
+  id: string;
+  userId: number;
+  isGuest: boolean;
+  rememberMe: boolean;
+  userAgent: string;
+  ipAddress: string;
+  expiresAt: string;
+  lastActiveAt: string;
+  revokedAt: string | null;
+  createdAt: string;
+  isCurrent?: boolean;
+}
+
+export interface PlatformFeatureFlags {
+  registration: boolean;
+  guestMode: boolean;
+  aiFeatures: boolean;
+  recording: boolean;
+  breakoutRooms: boolean;
+  advancedAnalytics: boolean;
+  apiAccess: boolean;
+  webhooks: boolean;
+  organizations: boolean;
+  promotions: boolean;
+}
+
+export interface PlatformSettingsRecord {
+  identity: {
+    productName: string;
+    descriptionFa: string;
+    descriptionEn: string;
+    supportEmail: string;
+    supportPhone: string;
+    defaultTheme: 'light' | 'dark' | 'system';
+    defaultLocale: 'fa' | 'en';
+  };
+  registration: {
+    allowRegistration: boolean;
+    allowGuestMode: boolean;
+    allowOptionalGoogleOAuth: boolean;
+    minUsernameLength: number;
+    minPasswordLength: number;
+    requireStrongPassword: boolean;
+    sessionTtlHours: number;
+    rememberMeDays: number;
+    maxFailedLogins: number;
+    lockoutMinutes: number;
+  };
+  limits: {
+    maxParticipantsPerEvent: number;
+    defaultEventMaxParticipants: number;
+    maxOrgsPerUser: number;
+    defaultStorageQuotaMb: number;
+    maxConcurrentSessions: number;
+    apiRateLimitPerMin: number;
+  };
+  featureFlags: PlatformFeatureFlags;
+  paymentGateways: {
+    activeProvider: 'sandbox' | 'zarinpal' | 'idpay' | 'custom_iran_psp';
+    currency: 'TOMAN' | 'IRR';
+    refundsSupported: boolean;
+    merchantLabel: string;
+  };
+  bootstrapCompleted: boolean;
+}
+
+export interface AnnouncementItem {
+  id: string;
+  titleFa: string;
+  titleEn: string;
+  bodyFa: string;
+  bodyEn: string;
+  audience: 'all' | 'organizations' | 'plans';
+  targetOrgIds: string[];
+  targetPlanSlugs: string[];
+  status: 'draft' | 'scheduled' | 'published' | 'archived';
+  scheduledAt: string | null;
+  expiresAt: string | null;
+  createdAt: string;
 }
 
 export interface OrganizationSummary {
   id: string;
   name: string;
   slug: string;
+  description?: string;
   workspaceType: 'personal' | 'institute';
   logoUrl: string | null;
   currencyDisplay: string;
   emergencyDisabled: boolean;
+  status?: 'active' | 'suspended' | 'archived';
   roleKey: string;
   roleNameFa: string;
   roleNameEn: string;
@@ -38,16 +137,31 @@ export interface PlanRecord {
   nameEn: string;
   targetFa: string;
   targetEn: string;
+  descriptionFa?: string;
+  descriptionEn?: string;
   monthlyToman: number;
   annualToman: number;
+  currency?: string;
+  introMonthlyToman?: number | null;
+  promoMonthlyToman?: number | null;
+  trialDays?: number;
   maxParticipants: number;
   maxDurationMinutes: number;
+  maxConcurrentEvents?: number;
+  maxRooms?: number;
   maxMembers: number;
   recordingAllowed: boolean;
   storageQuotaMb: number;
   aiMonthlyCredits: number;
   breakoutAllowed: boolean;
   whiteboardProAllowed: boolean;
+  apiAllowed?: boolean;
+  webhooksAllowed?: boolean;
+  featureFlags?: Record<string, boolean>;
+  addons?: string[];
+  version?: number;
+  isActive?: boolean;
+  isArchived?: boolean;
 }
 
 export interface SessionRecord {

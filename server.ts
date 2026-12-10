@@ -6,6 +6,7 @@ import compression from 'compression';
 import { createServer as createViteServer } from 'vite';
 import { registerRoutes } from './src/server/routes.ts';
 import { attachWebSocketGateway } from './src/server/ws.ts';
+import { recordApiRequestMetric } from './src/server/security.ts';
 
 dotenv.config();
 
@@ -25,6 +26,14 @@ async function startServer() {
     if (req.secure || process.env['NODE_ENV'] === 'production') {
       res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     }
+    next();
+  });
+
+  app.use('/api', (req, res, next) => {
+    const start = performance.now();
+    res.on('finish', () => {
+      recordApiRequestMetric(performance.now() - start, res.statusCode);
+    });
     next();
   });
 

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Globe, Menu, Monitor, Moon, Sun, X } from 'lucide-react';
+import { Globe, Megaphone, Menu, Monitor, Moon, Shield, Sun, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useApp } from '../context/AppContext.tsx';
 import { COPY } from '../shared/i18n.ts';
@@ -12,10 +12,12 @@ interface PublicLayoutProps {
 }
 
 export const PublicLayout: React.FC<PublicLayoutProps> = ({ children, onOpenAuth }) => {
-  const { locale, setLocale, theme, setTheme, route, navigate, firebaseUser } = useApp();
+  const { locale, setLocale, theme, setTheme, route, navigate, firebaseUser, isGuest, activeAnnouncements, signOut } = useApp();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [dismissedIds, setDismissedIds] = useState<string[]>([]);
   const t = COPY[locale];
   const currentPath = route.split('?')[0];
+  const visibleAnnouncements = activeAnnouncements.filter((a) => !dismissedIds.includes(a.id));
 
   const navItems = [
     { path: '/classes', label: t.navClasses },
@@ -40,8 +42,8 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children, onOpenAuth
       </div>
 
       {/* Strict 3-Zone Top Bar Contract */}
-      <header className="sticky top-0 z-40 border-b border-[var(--fv-border)] fv-glass">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
+      <header className="sticky top-0 z-40 border-b border-[var(--fv-border)] fv-glass pt-safe">
+        <div className="fv-page-container px-4 sm:px-6 h-16 flex items-center justify-between gap-4 sm:gap-8">
           {/* Zone 1: iPhone-ratio VornRoom emblem + luxury cursive wordmark */}
           <motion.button
             type="button"
@@ -82,16 +84,35 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children, onOpenAuth
             })}
           </nav>
 
-          {/* Zone 3: 1 primary CTA + mobile menu toggle */}
+          {/* Zone 3: 1 primary CTA + optional admin link + mobile menu toggle */}
           <div className="flex items-center gap-2 shrink-0">
+            {firebaseUser && !isGuest && (firebaseUser.isSuperAdmin || (firebaseUser.platformPermissions?.length ?? 0) > 0) && (
+              <button
+                type="button"
+                onClick={() => navigate('/super-admin')}
+                className="hidden sm:inline-flex h-11 px-3.5 rounded-[14px] fv-solid-panel text-xs font-semibold items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer hover:border-[var(--fv-accent)]"
+              >
+                <Shield className="w-3.5 h-3.5 text-[#935073]" />
+                <span>{locale === 'fa' ? 'مدیریت کل' : 'Super Admin'}</span>
+              </button>
+            )}
+            {isGuest && (
+              <button
+                type="button"
+                onClick={() => void signOut()}
+                className="hidden sm:inline-flex h-11 px-3.5 rounded-[14px] fv-solid-panel text-xs font-medium items-center whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {locale === 'fa' ? 'خروج مهمان' : 'Exit Guest'}
+              </button>
+            )}
             <motion.button
               type="button"
               whileHover={{ scale: 1.02 }}
               whileTap={{ scale: 0.97 }}
-              onClick={() => (firebaseUser ? navigate('/dashboard') : onOpenAuth())}
+              onClick={() => (firebaseUser && !isGuest ? navigate('/dashboard') : onOpenAuth())}
               className="h-11 px-5 rounded-[14px] vd-btn-primary text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#935073]"
             >
-              {firebaseUser ? t.dashboard : t.startFree}
+              {firebaseUser && !isGuest ? t.dashboard : isGuest ? (locale === 'fa' ? 'ورود / ثبت‌نام' : 'Sign In') : t.startFree}
             </motion.button>
             <button
               type="button"
@@ -111,14 +132,14 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children, onOpenAuth
               animate={{ opacity: 1, height: 'auto' }}
               exit={{ opacity: 0, height: 0 }}
               transition={{ duration: 0.2 }}
-              className="md:hidden overflow-hidden border-t border-[var(--fv-border)] fv-solid-panel px-4 py-3 space-y-1"
+              className="md:hidden overflow-y-auto max-h-[65dvh] fv-palette-scroll border-t border-[var(--fv-border)] fv-solid-panel px-4 py-3 space-y-1"
             >
               {navItems.map((item) => (
                 <button
                   key={item.path}
                   type="button"
                   onClick={() => handleNav(item.path)}
-                  className={`w-full text-start px-3 py-2.5 rounded-[12px] text-sm font-medium cursor-pointer transition-colors ${
+                  className={`w-full min-h-[44px] text-start px-3 py-2.5 rounded-[12px] text-sm font-medium cursor-pointer transition-colors ${
                     currentPath === item.path
                       ? 'bg-[#502D55]/12 dark:bg-[#935073]/30 text-[var(--fv-ink)] font-semibold'
                       : 'hover:bg-[#502D55]/8 dark:hover:bg-[#935073]/20'
@@ -132,11 +153,37 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children, onOpenAuth
         </AnimatePresence>
       </header>
 
+      {visibleAnnouncements.length > 0 && (
+        <div className="fv-page-container px-4 sm:px-6 pt-3 space-y-2">
+          {visibleAnnouncements.slice(0, 2).map((ann) => (
+            <div key={ann.id} className="fv-glass rounded-[14px] px-4 py-2.5 flex items-center justify-between gap-3 text-xs">
+              <div className="flex items-center gap-2 min-w-0">
+                <Megaphone className="w-4 h-4 text-[#935073] shrink-0" />
+                <span className="font-bold shrink-0">
+                  {locale === 'fa' ? ann.titleFa : ann.titleEn || ann.titleFa}:
+                </span>
+                <span className="text-[var(--fv-muted)] truncate">
+                  {locale === 'fa' ? ann.bodyFa : ann.bodyEn || ann.bodyFa}
+                </span>
+              </div>
+              <button
+                type="button"
+                aria-label="Dismiss announcement"
+                onClick={() => setDismissedIds((prev) => [...prev, ann.id])}
+                className="text-[var(--fv-muted)] hover:text-[var(--fv-ink)] cursor-pointer shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
       <main className="flex-1">{children}</main>
 
       {/* Quiet Glass Footer with Theme & Language Controls */}
-      <footer className="border-t border-[var(--fv-border)] fv-glass mt-20">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-12 grid grid-cols-1 md:grid-cols-4 gap-8">
+      <footer className="border-t border-[var(--fv-border)] fv-glass mt-16 sm:mt-20 pb-safe">
+        <div className="fv-page-container px-4 sm:px-6 py-10 sm:py-12 grid grid-cols-1 md:grid-cols-4 gap-8">
           <div className="md:col-span-2 space-y-3">
             <div className="inline-flex items-center gap-3">
               <VornLogoIcon size="sm" />

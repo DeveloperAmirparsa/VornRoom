@@ -8,6 +8,7 @@ import { and, desc, eq, ilike, isNull, sql } from 'drizzle-orm';
 import { db, dbPool } from '../db/index.ts';
 import {
   aiArtifacts,
+  announcements,
   apiKeys,
   attendanceCorrections,
   attendanceSegments,
@@ -21,6 +22,8 @@ import {
   organizations,
   payments,
   plans,
+  platformCouponRedemptions,
+  platformCoupons,
   pollResponses,
   polls,
   qaQuestions,
@@ -29,6 +32,7 @@ import {
   sessionParticipants,
   sessions,
   subscriptions,
+  supportRecords,
   uploadedAssets,
   users,
   webinarCoupons,
@@ -38,10 +42,12 @@ import {
   webhookEndpoints,
   whiteboardOperations,
 } from '../db/schema.ts';
-import { optionalAuth, requireAuth, type AuthRequest } from '../middleware/auth.ts';
+import { optionalAuth, requireAuth, requireNonGuest, type AuthRequest } from '../middleware/auth.ts';
 import { CAPABILITIES, ROOM_TOOL_REGISTRY, type SessionTemplate } from '../shared/capabilities.ts';
+import { registerAdminRoutes } from './adminRoutes.ts';
+import { registerAuthRoutes } from './authRoutes.ts';
 import { analyzeSessionWithGemini, transcribeAudioWithGemini } from './gemini.ts';
-import { createOrganizationWithDefaults, ensureBaselinePlans, syncFirebaseUser } from './seed.ts';
+import { createOrganizationWithDefaults, ensureBaselinePlans, ensurePlatformSettings, syncFirebaseUser } from './seed.ts';
 import {
   assertSafeWebhookUrl,
   detectAllowedMimeFromBuffer,
@@ -53,6 +59,7 @@ import {
   rateLimit,
   recordAuditEvent,
   resolveSafeStoragePath,
+  sanitizeUser,
   signDownloadToken,
   signRoomToken,
   transcodeVideoBufferToMp4,
@@ -250,6 +257,12 @@ async function computeSessionAttendance(organizationId: string, sessionId: strin
 }
 
 export function registerRoutes(app: Express) {
+  registerAuthRoutes(app);
+  registerAdminRoutes(app);
+
+  // Enforce non-guest access on all organization-scoped routes
+  app.use('/api/orgs', requireAuth, requireNonGuest);
+
   // Healthcheck for Railway / Kubernetes / Uptime monitors
   app.get('/api/health', async (_req, res) => {
     try {
@@ -261,12 +274,85 @@ export function registerRoutes(app: Express) {
     }
   });
 
+  // Safe public platform configuration & announcements
+  app.get('/api/public/platform-config', async (_req, res) => {
+    try {
+      const settings = await ensurePlatformSettings();
+      res.json({
+        identity: settings.identity,
+        registration: {
+          allowRegistration: settings.registration.allowRegistration && settings.featureFlags.registration,
+          allowGuestMode: settings.registration.allowGuestMode && settings.featureFlags.guestMode,
+          allowOptionalGoogleOAuth: settings.registration.allowOptionalGoogleOAuth,
+          minUsernameLength: settings.registration.minUsernameLength,
+          minPasswordLength: settings.registration.minPasswordLength,
+          requireStrongPassword: settings.registration.requireStrongPassword,
+        },
+        featureFlags: settings.featureFlags,
+      });
+    } catch (error) {
+      console.error('Platform config error:', error);
+      res.status(500).json({ error: 'Unable to load platform configuration.' });
+    }
+  });
+
+  app.get('/api/announcements/active', optionalAuth, async (req: AuthRequest, res) => {
+    try {
+      const all = await db.select().from(announcements).orderBy(desc(announcements.createdAt));
+      const now = Date.now();
+      const isAdmin = Boolean(req.authUser && !req.authUser.isGuest && req.authUser.platformPermissions.length > 0);
+      const active = all.filter((a) => {
+        if (a.status !== 'published') return false;
+        if (a.scheduledAt && new Date(a.scheduledAt).getTime() > now) return false;
+        if (a.expiresAt && new Date(a.expiresAt).getTime() <= now) return false;
+        if (a.audience === 'admins' && !isAdmin) return false;
+        return true;
+      });
+      res.json({ announcements: active });
+    } catch (error) {
+      console.error('Active announcements error:', error);
+      res.status(500).json({ error: 'Unable to load announcements.' });
+    }
+  });
+
+  app.post('/api/support', requireAuth, requireNonGuest, rateLimit('user_support', 10, 60_000), async (req: AuthRequest, res) => {
+    try {
+      const subject = String(req.body?.subject || '').trim().slice(0, 160);
+      const description = String(req.body?.description || '').trim().slice(0, 2000);
+      const category = String(req.body?.category || 'general').trim().slice(0, 60);
+      const priority = ['low', 'medium', 'high'].includes(req.body?.priority) ? String(req.body.priority) : 'medium';
+      const organizationId = req.body?.organizationId ? String(req.body.organizationId) : null;
+      if (!subject || !description) {
+        res.status(400).json({ error: 'موضوع و متن درخواست پشتیبانی الزامی هستند.' });
+        return;
+      }
+      const [ticket] = await db
+        .insert(supportRecords)
+        .values({
+          userId: req.authUser!.id,
+          organizationId,
+          subject,
+          description,
+          category,
+          priority,
+          status: 'open',
+        })
+        .returning();
+      res.status(201).json({ ticket });
+    } catch (error) {
+      console.error('Create user support ticket error:', error);
+      res.status(500).json({ error: 'ثبت درخواست پشتیبانی ناموفق بود.' });
+    }
+  });
+
   // Public endpoints
   app.get('/api/public/plans', async (_req, res) => {
     try {
       await ensureBaselinePlans();
       const allPlans = await db.select().from(plans).where(eq(plans.isActive, true));
-      res.json({ plans: allPlans.sort((a, b) => a.monthlyToman - b.monthlyToman) });
+      res.json({
+        plans: allPlans.filter((p) => !p.isArchived).sort((a, b) => a.monthlyToman - b.monthlyToman),
+      });
     } catch (error) {
       console.error('Failed to fetch plans:', error);
       res.status(500).json({ error: 'Unable to load plans.' });
@@ -332,60 +418,74 @@ export function registerRoutes(app: Express) {
   app.get('/api/me', requireAuth, async (req: AuthRequest, res) => {
     try {
       await ensureBaselinePlans();
-      const decoded = req.user!;
-      const user = await syncFirebaseUser({
-        uid: decoded.uid,
-        email: decoded.email || `${decoded.uid}@oauth.local`,
-        name: decoded.name,
-        picture: decoded.picture,
-        provider: decoded.firebase?.sign_in_provider || 'google',
-      });
+      let userRow: typeof users.$inferSelect | undefined;
+      if (req.authUser) {
+        const rows = await db.select().from(users).where(eq(users.id, req.authUser.id)).limit(1);
+        userRow = rows[0];
+      }
+      if (!userRow) {
+        const decoded = req.user!;
+        userRow = await syncFirebaseUser({
+          uid: decoded.uid,
+          email: decoded.email || `${decoded.uid}@oauth.local`,
+          name: decoded.name,
+          picture: decoded.picture,
+          provider: decoded.firebase?.sign_in_provider || 'google',
+        });
+      }
 
-      const memberships = await db
-        .select({
-          org: organizations,
-          role: roles,
-        })
-        .from(organizationMemberships)
-        .innerJoin(organizations, eq(organizationMemberships.organizationId, organizations.id))
-        .innerJoin(roles, eq(organizationMemberships.roleId, roles.id))
-        .where(
-          and(
-            eq(organizationMemberships.userId, user.id),
-            eq(organizationMemberships.status, 'active'),
-          ),
-        );
+      const memberships = userRow.isGuest
+        ? []
+        : await db
+            .select({
+              org: organizations,
+              role: roles,
+            })
+            .from(organizationMemberships)
+            .innerJoin(organizations, eq(organizationMemberships.organizationId, organizations.id))
+            .innerJoin(roles, eq(organizationMemberships.roleId, roles.id))
+            .where(
+              and(
+                eq(organizationMemberships.userId, userRow.id),
+                eq(organizationMemberships.status, 'active'),
+              ),
+            );
 
       const orgSummaries = await Promise.all(
-        memberships.map(async (m) => {
-          const { plan } = await getOrgPlanEntitlements(m.org.id);
-          return {
-            id: m.org.id,
-            name: m.org.name,
-            slug: m.org.slug,
-            workspaceType: m.org.workspaceType,
-            logoUrl: m.org.logoUrl,
-            currencyDisplay: m.org.currencyDisplay,
-            emergencyDisabled: m.org.emergencyDisabled,
-            roleKey: m.role.key,
-            roleNameFa: m.role.nameFa,
-            roleNameEn: m.role.nameEn,
-            capabilities: m.role.capabilities,
-            planSlug: plan.slug,
-            planNameFa: plan.nameFa,
-            planNameEn: plan.nameEn,
-          };
-        }),
+        memberships
+          .filter((m) => m.org.status !== 'archived')
+          .map(async (m) => {
+            const { plan } = await getOrgPlanEntitlements(m.org.id);
+            return {
+              id: m.org.id,
+              name: m.org.name,
+              slug: m.org.slug,
+              description: m.org.description,
+              workspaceType: m.org.workspaceType,
+              logoUrl: m.org.logoUrl,
+              currencyDisplay: m.org.currencyDisplay,
+              status: m.org.status,
+              emergencyDisabled: m.org.emergencyDisabled,
+              customLimits: m.org.customLimits,
+              roleKey: m.role.key,
+              roleNameFa: m.role.nameFa,
+              roleNameEn: m.role.nameEn,
+              capabilities: m.role.capabilities,
+              planSlug: plan.slug,
+              planNameFa: plan.nameFa,
+              planNameEn: plan.nameEn,
+            };
+          }),
       );
 
-      res.json({ user, organizations: orgSummaries });
+      res.json({ user: sanitizeUser(userRow as unknown as Record<string, unknown>), organizations: orgSummaries });
     } catch (error) {
       console.error('Failed to load profile:', error);
       res.status(500).json({ error: 'Failed to load profile.' });
     }
   });
 
-  app.patch('/api/me/preferences', requireAuth, async (req: AuthRequest, res) => {
+  app.patch('/api/me/preferences', requireAuth, requireNonGuest, async (req: AuthRequest, res) => {
     try {
       const decoded = req.user!;
       const displayName = req.body?.displayName ? String(req.body.displayName).trim().slice(0, 120) : undefined;
@@ -404,7 +504,7 @@ export function registerRoutes(app: Express) {
         .set(patch)
         .where(eq(users.uid, decoded.uid))
         .returning();
-      res.json({ user: updated });
+      res.json({ user: updated ? sanitizeUser(updated as unknown as Record<string, unknown>) : null });
     } catch (error) {
       console.error('Preference update error:', error);
       res.status(500).json({ error: 'Unable to update preferences.' });
@@ -412,8 +512,14 @@ export function registerRoutes(app: Express) {
   });
 
   // Organizations & Onboarding
-  app.post('/api/orgs', requireAuth, async (req: AuthRequest, res) => {
+  app.post('/api/orgs', requireAuth, requireNonGuest, async (req: AuthRequest, res) => {
     try {
+      const settings = await ensurePlatformSettings();
+      if (!settings.featureFlags.organizations) {
+        res.status(403).json({ error: 'ایجاد سازمان جدید توسط مدیر پلتفرم غیرفعال شده است.' });
+        return;
+      }
+
       const decoded = req.user!;
       const user = await syncFirebaseUser({
         uid: decoded.uid,
@@ -421,6 +527,16 @@ export function registerRoutes(app: Express) {
         name: decoded.name,
         picture: decoded.picture,
       });
+
+      const ownedOrgs = await db
+        .select()
+        .from(organizations)
+        .where(eq(organizations.ownerUserId, user.id));
+      const activeOwnedCount = ownedOrgs.filter((o) => o.status !== 'archived').length;
+      if (activeOwnedCount >= (settings.limits.maxOrgsPerUser || 10)) {
+        res.status(409).json({ error: 'سقف مجاز ایجاد سازمان برای حساب شما تکمیل شده است.' });
+        return;
+      }
 
       const name = String(req.body?.name || '').trim().slice(0, 120);
       const workspaceType = req.body?.workspaceType === 'institute' ? 'institute' : 'personal';
@@ -438,7 +554,7 @@ export function registerRoutes(app: Express) {
       await recordAuditEvent({
         organizationId: org.id,
         actorUserId: user.id,
-        actorEmail: user.email,
+        actorEmail: user.email || user.username || user.uid,
         action: 'organization.created',
         targetType: 'organization',
         targetId: org.id,
@@ -592,6 +708,76 @@ export function registerRoutes(app: Express) {
     }
   });
 
+  app.patch('/api/orgs/:orgId/roles/:roleId', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const user = await syncFirebaseUser({ uid: req.user!.uid, email: req.user!.email || '' });
+      const access = await getOrgAccess(user.id, req.params['orgId']);
+      if (!access || !hasCap(access.role.capabilities, CAPABILITIES.ROLE_MANAGE)) {
+        res.status(403).json({ error: 'Forbidden' });
+        return;
+      }
+      const [target] = await db
+        .select()
+        .from(roles)
+        .where(and(eq(roles.id, req.params['roleId']), eq(roles.organizationId, access.org.id)));
+      if (!target) {
+        res.status(404).json({ error: 'Role not found.' });
+        return;
+      }
+      if (target.key === 'org_owner') {
+        res.status(400).json({ error: 'Organization owner role cannot be restricted or modified.' });
+        return;
+      }
+      const validSet = new Set<string>(Object.values(CAPABILITIES));
+      const patch: Partial<typeof roles.$inferInsert> = {};
+      if (!target.isSystem && req.body?.nameFa !== undefined) {
+        const nextFa = String(req.body.nameFa).trim().slice(0, 80);
+        if (!nextFa) {
+          res.status(400).json({ error: 'Role title cannot be empty.' });
+          return;
+        }
+        patch.nameFa = nextFa;
+      }
+      if (!target.isSystem && req.body?.nameEn !== undefined) {
+        patch.nameEn = String(req.body.nameEn).trim().slice(0, 80) || target.nameEn;
+      }
+      if (Array.isArray(req.body?.capabilities)) {
+        const safeCaps = req.body.capabilities.filter(
+          (c: unknown): c is string => typeof c === 'string' && validSet.has(c),
+        );
+        if (safeCaps.length === 0) {
+          res.status(400).json({ error: 'At least one valid capability is required.' });
+          return;
+        }
+        patch.capabilities = safeCaps;
+      }
+      if (Object.keys(patch).length === 0) {
+        res.json({ role: target });
+        return;
+      }
+      const [updated] = await db
+        .update(roles)
+        .set(patch)
+        .where(and(eq(roles.id, target.id), eq(roles.organizationId, access.org.id)))
+        .returning();
+
+      await recordAuditEvent({
+        organizationId: access.org.id,
+        actorUserId: user.id,
+        actorEmail: user.email,
+        action: 'role.updated',
+        targetType: 'role',
+        targetId: updated.id,
+        metadata: { nameFa: updated.nameFa, capabilities: updated.capabilities },
+      });
+
+      res.json({ role: updated });
+    } catch (error) {
+      console.error('Update role error:', error);
+      res.status(500).json({ error: 'Failed to update role.' });
+    }
+  });
+
   app.delete('/api/orgs/:orgId/roles/:roleId', requireAuth, async (req: AuthRequest, res) => {
     try {
       const user = await syncFirebaseUser({ uid: req.user!.uid, email: req.user!.email || '' });
@@ -608,7 +794,28 @@ export function registerRoutes(app: Express) {
         res.status(400).json({ error: 'Built-in roles cannot be deleted.' });
         return;
       }
+      const assigned = await db
+        .select({ id: organizationMemberships.id })
+        .from(organizationMemberships)
+        .where(
+          and(
+            eq(organizationMemberships.organizationId, access.org.id),
+            eq(organizationMemberships.roleId, target.id),
+          ),
+        );
+      if (assigned.length > 0) {
+        res.status(409).json({ error: 'این نقش هنوز به تعدادی از اعضا اختصاص دارد. ابتدا نقش اعضا را تغییر دهید.' });
+        return;
+      }
       await db.delete(roles).where(eq(roles.id, target.id));
+      await recordAuditEvent({
+        organizationId: access.org.id,
+        actorUserId: user.id,
+        actorEmail: user.email,
+        action: 'role.deleted',
+        targetType: 'role',
+        targetId: target.id,
+      });
       res.json({ ok: true });
     } catch (error) {
       console.error('Delete role error:', error);
@@ -904,8 +1111,40 @@ export function registerRoutes(app: Express) {
         res.status(403).json({ error: 'Forbidden' });
         return;
       }
+      const [existingMember] = await db
+        .select()
+        .from(organizationMemberships)
+        .where(
+          and(
+            eq(organizationMemberships.id, req.params['memberId']),
+            eq(organizationMemberships.organizationId, access.org.id),
+          ),
+        );
+      if (!existingMember) {
+        res.status(404).json({ error: 'Member not found.' });
+        return;
+      }
+      const [currentRole] = await db.select().from(roles).where(eq(roles.id, existingMember.roleId));
+      if (currentRole?.key === 'org_owner') {
+        res.status(400).json({ error: 'نقش مالک سازمان قابل تغییر نیست.' });
+        return;
+      }
+
       const patch: Partial<typeof organizationMemberships.$inferInsert> = {};
-      if (req.body?.roleId) patch.roleId = String(req.body.roleId);
+      let resolvedRole = currentRole;
+      if (req.body?.roleId) {
+        const nextRoleId = String(req.body.roleId);
+        const [roleRow] = await db
+          .select()
+          .from(roles)
+          .where(and(eq(roles.id, nextRoleId), eq(roles.organizationId, access.org.id)));
+        if (!roleRow) {
+          res.status(400).json({ error: 'Selected role does not belong to this organization.' });
+          return;
+        }
+        patch.roleId = roleRow.id;
+        resolvedRole = roleRow;
+      }
       if (['active', 'deactivated', 'expired'].includes(req.body?.status)) patch.status = String(req.body.status);
       if (Array.isArray(req.body?.tags)) patch.tags = req.body.tags.map(String);
 
@@ -930,7 +1169,14 @@ export function registerRoutes(app: Express) {
         metadata: patch as Record<string, unknown>,
       });
 
-      res.json({ member: updated });
+      res.json({
+        member: {
+          ...updated,
+          roleKey: resolvedRole?.key,
+          roleNameFa: resolvedRole?.nameFa,
+          roleNameEn: resolvedRole?.nameEn,
+        },
+      });
     } catch (error) {
       console.error('Update member error:', error);
       res.status(500).json({ error: 'Failed to update member.' });
@@ -1018,11 +1264,17 @@ export function registerRoutes(app: Express) {
         res.status(403).json({ error: 'Forbidden' });
         return;
       }
-      if (access.org.emergencyDisabled) {
+      if (access.org.emergencyDisabled || access.org.status !== 'active') {
         res.status(403).json({ error: 'Organization is temporarily disabled.' });
         return;
       }
+      const orgLimits = (access.org.customLimits || {}) as Record<string, unknown>;
+      if (orgLimits['suspendSessionCreation']) {
+        res.status(403).json({ error: 'امکان ایجاد جلسه جدید برای این سازمان موقتاً محدود شده است.' });
+        return;
+      }
 
+      const settings = await ensurePlatformSettings();
       const { plan } = await getOrgPlanEntitlements(access.org.id);
       const title = String(req.body?.title || '').trim().slice(0, 140);
       if (!title) {
@@ -1032,7 +1284,12 @@ export function registerRoutes(app: Express) {
       const template: SessionTemplate = ['class', 'webinar', 'meeting', 'hybrid'].includes(req.body?.template)
         ? req.body.template
         : 'class';
-      const planCap = Math.max(plan.maxParticipants || 250, 2);
+      const customMaxPart = typeof orgLimits['maxParticipants'] === 'number' ? Number(orgLimits['maxParticipants']) : null;
+      const planCap = Math.min(
+        settings.limits.maxParticipantsPerEvent || 1000,
+        Math.max(plan.maxParticipants || 250, 2),
+        customMaxPart ? Math.max(2, customMaxPart) : 99999,
+      );
       const requestedCap = Math.max(2, Number(req.body?.maxParticipants || planCap));
       const maxParticipants = Math.min(requestedCap, planCap);
       const joinPolicy = ['open_link', 'invite_only', 'password', 'authenticated', 'host_approval'].includes(
@@ -1393,13 +1650,14 @@ export function registerRoutes(app: Express) {
         }
       }
 
+      const isPermanentUser = Boolean(userRecord && !userRecord.isGuest);
       if (!isOrgHost) {
-        if (sessionRow.joinPolicy === 'authenticated' && !userRecord && !validRegistration) {
-          res.status(401).json({ error: 'This session requires signing in before joining.' });
+        if (sessionRow.joinPolicy === 'authenticated' && !isPermanentUser && !validRegistration) {
+          res.status(401).json({ error: 'این جلسه نیاز به ورود با حساب کاربری دائمی دارد.' });
           return;
         }
-        if (!userRecord && !sessionRow.guestEnabled && !validRegistration) {
-          res.status(401).json({ error: 'Guest entry is disabled for this session.' });
+        if (!isPermanentUser && !sessionRow.guestEnabled && !validRegistration) {
+          res.status(401).json({ error: 'ورود مهمان برای این جلسه غیرفعال است.' });
           return;
         }
         if (sessionRow.joinPolicy === 'password' && !validRegistration) {
@@ -2095,6 +2353,11 @@ export function registerRoutes(app: Express) {
         res.status(403).json({ error: 'Forbidden' });
         return;
       }
+      const settings = await ensurePlatformSettings();
+      if (!settings.featureFlags.breakoutRooms) {
+        res.status(403).json({ error: 'اتاق‌های گروهی در تنظیمات پلتفرم غیرفعال شده است.' });
+        return;
+      }
       const { plan } = await getOrgPlanEntitlements(roomUser.organizationId);
       if (!plan.breakoutAllowed) {
         res.status(402).json({ error: 'Breakout rooms require Pro or Institute plan.', upgradeRequired: true });
@@ -2244,6 +2507,11 @@ export function registerRoutes(app: Express) {
       const roomUser = req.roomUser!;
       if (roomUser.role !== 'host' && !roomUser.capabilities.includes(CAPABILITIES.RECORDING_START_STOP)) {
         res.status(403).json({ error: 'Forbidden' });
+        return;
+      }
+      const settings = await ensurePlatformSettings();
+      if (!settings.featureFlags.recording) {
+        res.status(403).json({ error: 'ضبط جلسات در تنظیمات پلتفرم غیرفعال شده است.' });
         return;
       }
       const { plan } = await getOrgPlanEntitlements(roomUser.organizationId);
@@ -2537,6 +2805,11 @@ export function registerRoutes(app: Express) {
 
   app.post('/api/rooms/:sessionId/ai/analyze', requireRoomToken, async (req: RoomAuthedRequest, res) => {
     try {
+      const settings = await ensurePlatformSettings();
+      if (!settings.featureFlags.aiFeatures) {
+        res.status(403).json({ error: 'قابلیت‌های هوش مصنوعی در تنظیمات پلتفرم غیرفعال شده است.' });
+        return;
+      }
       const roomUser = req.roomUser!;
       if (roomUser.role !== 'host' && !roomUser.capabilities.includes(CAPABILITIES.AI_ENABLE)) {
         res.status(403).json({ error: 'Forbidden' });
@@ -2880,7 +3153,7 @@ export function registerRoutes(app: Express) {
       res.json({
         currentPlan: entitlement.plan,
         subscription: entitlement.sub,
-        plans: allPlans.sort((a, b) => a.monthlyToman - b.monthlyToman),
+        plans: allPlans.filter((p) => !p.isArchived).sort((a, b) => a.monthlyToman - b.monthlyToman),
         payments: invoices,
       });
     } catch (error) {
@@ -2899,27 +3172,79 @@ export function registerRoutes(app: Express) {
       }
       const planId = Number(req.body?.planId);
       const billingPeriod = req.body?.billingPeriod === 'annual' ? 'annual' : 'monthly';
+      const couponCodeRaw = String(req.body?.couponCode || '').trim().toUpperCase();
       const [planRow] = await db.select().from(plans).where(eq(plans.id, planId));
-      if (!planRow) {
-        res.status(404).json({ error: 'Plan not found' });
+      if (!planRow || !planRow.isActive || planRow.isArchived) {
+        res.status(404).json({ error: 'Plan not found or inactive' });
         return;
       }
 
-      const amountToman = billingPeriod === 'annual' ? planRow.annualToman : planRow.monthlyToman;
+      const baseAmount = billingPeriod === 'annual' ? planRow.annualToman : planRow.monthlyToman;
+      let discountToman = 0;
+      let appliedCouponCode: string | null = null;
+
+      if (couponCodeRaw) {
+        const [coupon] = await db
+          .select()
+          .from(platformCoupons)
+          .where(eq(platformCoupons.code, couponCodeRaw))
+          .limit(1);
+        const now = Date.now();
+        if (
+          !coupon ||
+          !coupon.active ||
+          coupon.usedCount >= coupon.maxUses ||
+          (coupon.startsAt && new Date(coupon.startsAt).getTime() > now) ||
+          (coupon.expiresAt && new Date(coupon.expiresAt).getTime() <= now) ||
+          (coupon.allowedPlanSlugs.length > 0 && !coupon.allowedPlanSlugs.includes(planRow.slug))
+        ) {
+          res.status(400).json({ error: 'کد تخفیف معتبر نیست یا برای این پلن قابل استفاده نمی‌باشد.' });
+          return;
+        }
+        appliedCouponCode = coupon.code;
+        discountToman =
+          coupon.discountType === 'percent'
+            ? Math.round((baseAmount * Math.min(100, coupon.discountValue)) / 100)
+            : Math.min(baseAmount, coupon.discountValue);
+      }
+
+      const amountToman = Math.max(0, baseAmount - discountToman);
       const referenceCode = `SBX-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+      const invoiceNumber = `INV-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
 
       const [payment] = await db
         .insert(payments)
         .values({
           organizationId: access.org.id,
+          userId: user.id,
           planId: planRow.id,
           billingPeriod,
           amountToman,
+          discountToman,
+          couponCode: appliedCouponCode,
+          invoiceNumber,
           provider: 'sandbox',
           status: 'pending',
           referenceCode,
         })
         .returning();
+
+      if (appliedCouponCode) {
+        const [coupon] = await db.select().from(platformCoupons).where(eq(platformCoupons.code, appliedCouponCode)).limit(1);
+        if (coupon) {
+          await db
+            .update(platformCoupons)
+            .set({ usedCount: coupon.usedCount + 1 })
+            .where(eq(platformCoupons.id, coupon.id));
+          await db.insert(platformCouponRedemptions).values({
+            couponId: coupon.id,
+            organizationId: access.org.id,
+            userId: user.id,
+            paymentId: payment.id,
+            discountToman,
+          });
+        }
+      }
 
       res.status(201).json({ payment, sandbox: true });
     } catch (error) {
@@ -2963,6 +3288,7 @@ export function registerRoutes(app: Express) {
         return;
       }
 
+      const [planRow] = await db.select().from(plans).where(eq(plans.id, payment.planId)).limit(1);
       const periodDays = payment.billingPeriod === 'annual' ? 365 : 30;
       const [sub] = await db
         .insert(subscriptions)
@@ -2971,6 +3297,9 @@ export function registerRoutes(app: Express) {
           planId: payment.planId,
           billingPeriod: payment.billingPeriod,
           status: 'active',
+          priceSnapshotToman: payment.amountToman,
+          planVersion: planRow?.version ?? 1,
+          discountToman: payment.discountToman || 0,
           currentPeriodEnd: new Date(Date.now() + periodDays * 86400 * 1000),
         })
         .returning();
@@ -3040,6 +3369,11 @@ export function registerRoutes(app: Express) {
 
   app.post('/api/orgs/:orgId/api-keys', requireAuth, async (req: AuthRequest, res) => {
     try {
+      const settings = await ensurePlatformSettings();
+      if (!settings.featureFlags.apiAccess) {
+        res.status(403).json({ error: 'دسترسی API در تنظیمات پلتفرم غیرفعال شده است.' });
+        return;
+      }
       const user = await syncFirebaseUser({ uid: req.user!.uid, email: req.user!.email || '' });
       const access = await getOrgAccess(user.id, req.params['orgId']);
       if (!access || !hasCap(access.role.capabilities, CAPABILITIES.API_MANAGE)) {
@@ -3091,6 +3425,11 @@ export function registerRoutes(app: Express) {
 
   app.post('/api/orgs/:orgId/webhooks', requireAuth, async (req: AuthRequest, res) => {
     try {
+      const settings = await ensurePlatformSettings();
+      if (!settings.featureFlags.webhooks) {
+        res.status(403).json({ error: 'وب‌هوک‌ها در تنظیمات پلتفرم غیرفعال شده‌اند.' });
+        return;
+      }
       const user = await syncFirebaseUser({ uid: req.user!.uid, email: req.user!.email || '' });
       const access = await getOrgAccess(user.id, req.params['orgId']);
       if (!access || !hasCap(access.role.capabilities, CAPABILITIES.API_MANAGE)) {
@@ -3146,47 +3485,7 @@ export function registerRoutes(app: Express) {
     }
   });
 
-  // Platform Super Admin
-  app.get('/api/admin/overview', requireAuth, async (req: AuthRequest, res) => {
-    try {
-      const user = await syncFirebaseUser({ uid: req.user!.uid, email: req.user!.email || '' });
-      if (!user.isSuperAdmin) {
-        res.status(403).json({ error: 'Platform Super Admin access required.' });
-        return;
-      }
-      const orgs = await db.select().from(organizations).orderBy(desc(organizations.createdAt));
-      const allPlans = await db.select().from(plans);
-      const allSessions = await db.select().from(sessions).orderBy(desc(sessions.startedAt)).limit(20);
-      res.json({ organizations: orgs, plans: allPlans, recentSessions: allSessions });
-    } catch (error) {
-      console.error('Admin overview error:', error);
-      res.status(500).json({ error: 'Failed to load admin overview.' });
-    }
-  });
-
-  app.post('/api/admin/orgs/:orgId/toggle-emergency', requireAuth, async (req: AuthRequest, res) => {
-    try {
-      const user = await syncFirebaseUser({ uid: req.user!.uid, email: req.user!.email || '' });
-      if (!user.isSuperAdmin) {
-        res.status(403).json({ error: 'Forbidden' });
-        return;
-      }
-      const [org] = await db.select().from(organizations).where(eq(organizations.id, req.params['orgId']));
-      if (!org) {
-        res.status(404).json({ error: 'Organization not found' });
-        return;
-      }
-      const [updated] = await db
-        .update(organizations)
-        .set({ emergencyDisabled: !org.emergencyDisabled })
-        .where(eq(organizations.id, org.id))
-        .returning();
-      res.json({ organization: updated });
-    } catch (error) {
-      console.error('Emergency toggle error:', error);
-      res.status(500).json({ error: 'Unable to toggle emergency disable.' });
-    }
-  });
+  // Platform Super Admin routes are mounted via registerAdminRoutes(app) at startup.
 
   // Public Versioned API (/api/v1/*) using scoped API Key
   app.use('/api/v1', rateLimit('public_api', 60, 60_000), async (req: Request & { apiKeyOrgId?: string; apiScopes?: string[] }, res, next) => {

@@ -913,7 +913,7 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
       {/* Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-[16px] fv-glass">
         {/* Drawing & Shape Tools */}
-        <div className="flex flex-wrap items-center gap-1">
+        <div className="flex flex-nowrap sm:flex-wrap items-center gap-1 overflow-x-auto sm:overflow-visible fv-palette-scroll max-w-full pb-1 sm:pb-0">
           {[
             { id: 'select', icon: MousePointer, label: isFa ? 'انتخاب (V)' : 'Select (V)' },
             { id: 'pen', icon: Pen, label: isFa ? 'قلم (P)' : 'Pen (P)' },

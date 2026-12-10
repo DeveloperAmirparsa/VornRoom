@@ -94,18 +94,24 @@ function hasSoftwareRenderer(): boolean {
   }
 }
 
+export function isTvDevice(): boolean {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+  const nav = navigator as Navigator & NavigatorHints;
+  const ua = nav.userAgent || '';
+  const platform = nav.userAgentData?.platform || '';
+  return (
+    /smart-?tv|smarttv|tizen|web0s|webos|netcast|bravia|hbbtv|viera|roku|appletv|googletv|aft[bmnst]|crkey|opera tv|android tv/i.test(
+      ua,
+    ) || /smarttv|tv/i.test(platform)
+  );
+}
+
 /** Detect the device class once, from capabilities rather than user-agent alone. */
 export function detectPerformanceTier(): PerfTier {
   if (typeof window === 'undefined' || typeof navigator === 'undefined') return 'balanced';
 
   const nav = navigator as Navigator & NavigatorHints;
-  const ua = nav.userAgent || '';
-  const platform = nav.userAgentData?.platform || '';
-
-  const isTv =
-    /smart-?tv|smarttv|tizen|web0s|webos|netcast|bravia|hbbtv|viera|roku|appletv|googletv|aft[bmnst]|crkey|opera tv|android tv/i.test(
-      ua,
-    ) || /smarttv|tv/i.test(platform);
+  const isTv = isTvDevice();
 
   const cores = Number(nav.hardwareConcurrency) || 0;
   const memory = Number(nav.deviceMemory) || 0;
@@ -171,6 +177,8 @@ function applyToDocument(): void {
   const root = document.documentElement;
   root.dataset.perf = state.tier;
   root.dataset.reducedMotion = state.reducedMotion ? 'true' : 'false';
+  root.dataset.tv = isTvDevice() ? 'true' : 'false';
+  root.dataset.touch = mediaQuery('(pointer: coarse)')?.matches ? 'true' : 'false';
 }
 
 export function initPerformance(): PerformanceState {

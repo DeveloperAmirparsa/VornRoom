@@ -1,14 +1,54 @@
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import type { User as FirebaseUser } from 'firebase/auth';
-import {
-  authFetch,
-  getCurrentUser,
-  logOut,
-  signInWithGoogle,
-  subscribeAuthState,
-} from '../lib/firebase.ts';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { authFetch, setMemorySessionToken } from '../lib/authClient.ts';
+import { logOut as firebaseLogOut, signInWithGoogle } from '../lib/firebase.ts';
 import type { Locale, ThemeMode } from '../shared/i18n.ts';
-import type { OrganizationSummary, UserProfile } from '../shared/types.ts';
+import type {
+  AnnouncementItem,
+  OrganizationSummary,
+  PlatformFeatureFlags,
+  UserProfile,
+} from '../shared/types.ts';
+
+export interface PublicPlatformConfig {
+  identity: {
+    productName: string;
+    descriptionFa: string;
+    descriptionEn: string;
+    supportEmail: string;
+    supportPhone: string;
+    defaultTheme: ThemeMode;
+    defaultLocale: Locale;
+  };
+  registration: {
+    allowRegistration: boolean;
+    allowGuestMode: boolean;
+    allowOptionalGoogleOAuth: boolean;
+    minUsernameLength: number;
+    minPasswordLength: number;
+    requireStrongPassword: boolean;
+  };
+  featureFlags: PlatformFeatureFlags;
+}
+
+interface LoginPayload {
+  username: string;
+  password: string;
+  rememberMe?: boolean;
+  mfaCode?: string;
+}
+
+interface RegisterPayload {
+  username: string;
+  password: string;
+  confirmPassword: string;
+  displayName?: string;
+  firstName?: string;
+  lastName?: string;
+  email?: string;
+  phone?: string;
+  avatarUrl?: string;
+  rememberMe?: boolean;
+}
 
 interface AppContextValue {
   locale: Locale;
@@ -16,18 +56,35 @@ interface AppContextValue {
   theme: ThemeMode;
   setTheme: (theme: ThemeMode) => void;
   resolvedDark: boolean;
-  firebaseUser: FirebaseUser | null;
+  /** Non-null whenever the user is authenticated (local, guest, or optional Google). Kept as compatibility alias alongside profile. */
+  firebaseUser: UserProfile | null;
   authLoading: boolean;
   profile: UserProfile | null;
+  isGuest: boolean;
+  needsBootstrap: boolean;
+  platformConfig: PublicPlatformConfig | null;
+  activeAnnouncements: AnnouncementItem[];
   organizations: OrganizationSummary[];
   activeOrg: OrganizationSummary | null;
   setActiveOrgId: (id: string) => void;
   route: string;
   navigate: (to: string) => void;
   refreshMe: () => Promise<void>;
+  refreshBootstrapStatus: () => Promise<void>;
+  loginLocal: (payload: LoginPayload) => Promise<{ ok: boolean; mfaRequired?: boolean; error?: string }>;
+  registerLocal: (payload: RegisterPayload) => Promise<{ ok: boolean; error?: string }>;
+  enterGuestMode: (displayName?: string) => Promise<{ ok: boolean; error?: string }>;
+  bootstrapSuperAdmin: (payload: {
+    username: string;
+    password: string;
+    confirmPassword: string;
+    displayName?: string;
+    email?: string;
+    setupSecret?: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
   signIn: () => Promise<boolean>;
   signOut: () => Promise<void>;
-  /** Loads Firebase + starts the auth listener on demand (public pages defer it). */
+  signOutAll: () => Promise<void>;
   ensureAuth: () => void;
   authError: string | null;
   clearAuthError: () => void;
@@ -52,12 +109,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const [route, setRoute] = useState<string>(() => window.location.pathname + window.location.search);
-  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [authLoading, setAuthLoading] = useState<boolean>(true);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [organizations, setOrganizations] = useState<OrganizationSummary[]>([]);
   const [activeOrgId, setActiveOrgIdState] = useState<string | null>(() => localStorage.getItem('fv_org_id'));
   const [authError, setAuthError] = useState<string | null>(null);
+  const [needsBootstrap, setNeedsBootstrap] = useState<boolean>(false);
+  const [platformConfig, setPlatformConfig] = useState<PublicPlatformConfig | null>(null);
+  const [activeAnnouncements, setActiveAnnouncements] = useState<AnnouncementItem[]>([]);
 
   const resolvedDark = theme === 'dark' || (theme === 'system' && systemDark);
 
@@ -91,95 +150,90 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, []);
 
-  const refreshMe = useCallback(async () => {
-    if (!getCurrentUser()) {
-      setProfile(null);
-      setOrganizations([]);
-      return;
-    }
-    try {
-      const resp = await authFetch('/api/me');
-      if (!resp.ok) throw new Error('Unable to fetch user profile');
-      const data = await resp.json();
-      setProfile(data.user);
-      setOrganizations(data.organizations || []);
-      if (data.organizations?.length > 0) {
-        const saved = localStorage.getItem('fv_org_id');
-        const exists = data.organizations.some((o: OrganizationSummary) => o.id === saved);
-        if (!exists) {
-          const firstId = data.organizations[0].id;
-          localStorage.setItem('fv_org_id', firstId);
-          setActiveOrgIdState(firstId);
-        }
+  const applyOrgSelection = useCallback((orgs: OrganizationSummary[]) => {
+    setOrganizations(orgs);
+    if (orgs.length > 0) {
+      const saved = localStorage.getItem('fv_org_id');
+      const exists = orgs.some((o) => o.id === saved);
+      if (!exists) {
+        const firstId = orgs[0].id;
+        localStorage.setItem('fv_org_id', firstId);
+        setActiveOrgIdState(firstId);
       }
-    } catch (err) {
-      console.error('refreshMe error:', err);
     }
   }, []);
 
-  const authStartedRef = useRef(false);
-  const authUnsubRef = useRef<(() => void) | null>(null);
-
-  /**
-   * Firebase Auth is the single most expensive thing the client can start: the SDK
-   * plus a cross-origin auth iframe and its own scripts. Public pages do not need
-   * any of it to render, so the listener starts only when something actually needs
-   * auth state (dashboard/room routes, a returning signed-in visitor, first input,
-   * or a 4 s fallback).
-   */
-  const ensureAuth = useCallback(() => {
-    if (authStartedRef.current) return;
-    authStartedRef.current = true;
-    authUnsubRef.current = subscribeAuthState(async (u) => {
-      setFirebaseUser(u);
-      try {
-        if (u) {
-          localStorage.setItem('fv_has_session', '1');
-          await refreshMe();
-        } else {
-          localStorage.removeItem('fv_has_session');
-          setProfile(null);
-          setOrganizations([]);
+  const refreshBootstrapStatus = useCallback(async () => {
+    try {
+      const resp = await fetch('/api/auth/bootstrap-status', { credentials: 'include' });
+      if (resp.ok) {
+        const data = await resp.json();
+        setNeedsBootstrap(Boolean(data.needsBootstrap));
+        if (data.platformConfig) {
+          setPlatformConfig(data.platformConfig);
         }
-      } finally {
-        setAuthLoading(false);
       }
-    });
-  }, [refreshMe]);
+    } catch {
+      // ignore transient network check
+    }
+  }, []);
+
+  const refreshAnnouncements = useCallback(async () => {
+    try {
+      const resp = await authFetch('/api/announcements/active');
+      if (resp.ok) {
+        const data = await resp.json();
+        setActiveAnnouncements(data.announcements || []);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const refreshMe = useCallback(async () => {
+    try {
+      const resp = await authFetch('/api/auth/me');
+      if (!resp.ok) {
+        setProfile(null);
+        setOrganizations([]);
+        return;
+      }
+      const data = await resp.json();
+      if (!data.authenticated || !data.user) {
+        setProfile(null);
+        setOrganizations([]);
+        return;
+      }
+      setProfile(data.user);
+      applyOrgSelection(data.organizations || []);
+      void refreshAnnouncements();
+    } catch (err) {
+      console.error('refreshMe error:', err);
+    }
+  }, [applyOrgSelection, refreshAnnouncements]);
 
   useEffect(() => {
-    const path = window.location.pathname;
-    const needsAuth = path.startsWith('/dashboard') || path.startsWith('/room');
-    const hasSession = localStorage.getItem('fv_has_session') === '1';
-    if (needsAuth || hasSession || authStartedRef.current) {
-      ensureAuth();
-      return;
-    }
-
-    let timer = 0;
-    const start = () => {
-      cleanup();
-      ensureAuth();
+    let active = true;
+    (async () => {
+      try {
+        await Promise.all([refreshBootstrapStatus(), refreshMe(), refreshAnnouncements()]);
+      } finally {
+        if (active) setAuthLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
     };
-    const cleanup = () => {
-      window.clearTimeout(timer);
-      window.removeEventListener('pointerdown', start);
-      window.removeEventListener('keydown', start);
-      window.removeEventListener('touchstart', start);
-    };
-    window.addEventListener('pointerdown', start, { once: true, passive: true });
-    window.addEventListener('keydown', start, { once: true });
-    window.addEventListener('touchstart', start, { once: true, passive: true });
-    timer = window.setTimeout(start, 4000);
-    return cleanup;
-  }, [ensureAuth, route]);
+  }, [refreshBootstrapStatus, refreshMe, refreshAnnouncements]);
 
-  useEffect(() => () => authUnsubRef.current?.(), []);
+  const ensureAuth = useCallback(() => {
+    // Native cookie + memory session requires no external SDK warmup
+  }, []);
 
   const setLocale = (loc: Locale) => {
     localStorage.setItem('fv_locale', loc);
     setLocaleState(loc);
-    if (getCurrentUser()) {
+    if (profile && !profile.isGuest) {
       void authFetch('/api/me/preferences', {
         method: 'PATCH',
         body: JSON.stringify({ preferredLocale: loc }),
@@ -190,7 +244,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const setTheme = (t: ThemeMode) => {
     localStorage.setItem('fv_theme', t);
     setThemeState(t);
-    if (getCurrentUser()) {
+    if (profile && !profile.isGuest) {
       void authFetch('/api/me/preferences', {
         method: 'PATCH',
         body: JSON.stringify({ preferredTheme: t }),
@@ -203,33 +257,160 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setActiveOrgIdState(id);
   };
 
+  const loginLocal = async (
+    payload: LoginPayload,
+  ): Promise<{ ok: boolean; mfaRequired?: boolean; error?: string }> => {
+    setAuthError(null);
+    try {
+      const resp = await authFetch('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      const data = await resp.json();
+      if (data.mfaRequired && !data.user) {
+        return { ok: false, mfaRequired: true, error: data.error };
+      }
+      if (!resp.ok) {
+        setAuthError(data.error || 'ورود ناموفق بود.');
+        return { ok: false, error: data.error || 'ورود ناموفق بود.' };
+      }
+      if (data.sessionToken) setMemorySessionToken(data.sessionToken);
+      setProfile(data.user);
+      applyOrgSelection(data.organizations || []);
+      void refreshAnnouncements();
+      return { ok: true };
+    } catch {
+      const msg = 'ارتباط با سرور احراز هویت برقرار نشد.';
+      setAuthError(msg);
+      return { ok: false, error: msg };
+    }
+  };
+
+  const registerLocal = async (payload: RegisterPayload): Promise<{ ok: boolean; error?: string }> => {
+    setAuthError(null);
+    try {
+      const resp = await authFetch('/api/auth/register', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        setAuthError(data.error || 'ثبت‌نام ناموفق بود.');
+        return { ok: false, error: data.error || 'ثبت‌نام ناموفق بود.' };
+      }
+      if (data.sessionToken) setMemorySessionToken(data.sessionToken);
+      setProfile(data.user);
+      applyOrgSelection(data.organizations || []);
+      void refreshAnnouncements();
+      return { ok: true };
+    } catch {
+      const msg = 'خطا در ثبت‌نام حساب کاربری.';
+      setAuthError(msg);
+      return { ok: false, error: msg };
+    }
+  };
+
+  const enterGuestMode = async (displayName?: string): Promise<{ ok: boolean; error?: string }> => {
+    setAuthError(null);
+    try {
+      const resp = await authFetch('/api/auth/guest', {
+        method: 'POST',
+        body: JSON.stringify({ displayName }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        setAuthError(data.error || 'ورود مهمان ناموفق بود.');
+        return { ok: false, error: data.error || 'ورود مهمان ناموفق بود.' };
+      }
+      if (data.sessionToken) setMemorySessionToken(data.sessionToken);
+      setProfile(data.user);
+      setOrganizations([]);
+      return { ok: true };
+    } catch {
+      const msg = 'خطا در ایجاد نشست مهمان.';
+      setAuthError(msg);
+      return { ok: false, error: msg };
+    }
+  };
+
+  const bootstrapSuperAdmin = async (payload: {
+    username: string;
+    password: string;
+    confirmPassword: string;
+    displayName?: string;
+    email?: string;
+    setupSecret?: string;
+  }): Promise<{ ok: boolean; error?: string }> => {
+    setAuthError(null);
+    try {
+      const resp = await authFetch('/api/auth/bootstrap-super-admin', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        setAuthError(data.error || 'ایجاد مدیر ارشد اولیه ناموفق بود.');
+        return { ok: false, error: data.error || 'ایجاد مدیر ارشد اولیه ناموفق بود.' };
+      }
+      if (data.sessionToken) setMemorySessionToken(data.sessionToken);
+      setProfile(data.user);
+      setNeedsBootstrap(false);
+      applyOrgSelection(data.organizations || []);
+      return { ok: true };
+    } catch {
+      const msg = 'خطا در راه‌اندازی مدیر ارشد.';
+      setAuthError(msg);
+      return { ok: false, error: msg };
+    }
+  };
+
   const signIn = async (): Promise<boolean> => {
     setAuthError(null);
-    ensureAuth();
     try {
-      await signInWithGoogle();
-      await refreshMe();
+      const idToken = await signInWithGoogle();
+      if (!idToken) return false;
+      const resp = await authFetch('/api/auth/oauth/firebase', {
+        method: 'POST',
+        body: JSON.stringify({ idToken }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        setAuthError(data.error || 'ورود با Google تایید نشد.');
+        return false;
+      }
+      if (data.sessionToken) setMemorySessionToken(data.sessionToken);
+      setProfile(data.user);
+      applyOrgSelection(data.organizations || []);
       return true;
     } catch (err: unknown) {
       const msg =
         err instanceof Error
           ? err.message
-          : 'Authentication popup failed or was closed. Please allow popups and verify network connectivity.';
+          : 'ورود با Google لغو شد یا در دسترس نیست. لطفاً از ورود با نام کاربری استفاده کنید.';
       setAuthError(msg);
       return false;
     }
   };
 
   const signOut = async () => {
-    await logOut();
-    localStorage.removeItem('fv_has_session');
+    await authFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+    await firebaseLogOut().catch(() => {});
+    setMemorySessionToken(null);
     setProfile(null);
     setOrganizations([]);
     navigate('/');
   };
 
-  const activeOrg =
-    organizations.find((o) => o.id === activeOrgId) ?? organizations[0] ?? null;
+  const signOutAll = async () => {
+    await authFetch('/api/auth/logout-all', { method: 'POST' }).catch(() => {});
+    await firebaseLogOut().catch(() => {});
+    setMemorySessionToken(null);
+    setProfile(null);
+    setOrganizations([]);
+    navigate('/');
+  };
+
+  const activeOrg = organizations.find((o) => o.id === activeOrgId) ?? organizations[0] ?? null;
 
   return (
     <AppContext.Provider
@@ -239,17 +420,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         theme,
         setTheme,
         resolvedDark,
-        firebaseUser,
+        firebaseUser: profile,
         authLoading,
         profile,
+        isGuest: Boolean(profile?.isGuest || profile?.platformRole === 'GUEST'),
+        needsBootstrap,
+        platformConfig,
+        activeAnnouncements,
         organizations,
         activeOrg,
         setActiveOrgId,
         route,
         navigate,
         refreshMe,
+        refreshBootstrapStatus,
+        loginLocal,
+        registerLocal,
+        enterGuestMode,
+        bootstrapSuperAdmin,
         signIn,
         signOut,
+        signOutAll,
         ensureAuth,
         authError,
         clearAuthError: () => setAuthError(null),

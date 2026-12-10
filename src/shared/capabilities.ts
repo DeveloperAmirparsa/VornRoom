@@ -28,6 +28,181 @@ export const CAPABILITIES = {
 
 export type Capability = (typeof CAPABILITIES)[keyof typeof CAPABILITIES];
 
+export const PLATFORM_ROLES = {
+  SUPER_ADMIN: 'SUPER_ADMIN',
+  PLATFORM_ADMIN: 'PLATFORM_ADMIN',
+  SUPPORT_ADMIN: 'SUPPORT_ADMIN',
+  ORGANIZATION_OWNER: 'ORGANIZATION_OWNER',
+  ORGANIZATION_ADMIN: 'ORGANIZATION_ADMIN',
+  ORGANIZATION_MANAGER: 'ORGANIZATION_MANAGER',
+  INSTRUCTOR: 'INSTRUCTOR',
+  ASSISTANT: 'ASSISTANT',
+  PARTICIPANT: 'PARTICIPANT',
+  GUEST: 'GUEST',
+} as const;
+
+export type PlatformRole = (typeof PLATFORM_ROLES)[keyof typeof PLATFORM_ROLES];
+
+export const PLATFORM_PERMISSIONS = {
+  USERS_VIEW: 'users.view',
+  USERS_CREATE: 'users.create',
+  USERS_UPDATE: 'users.update',
+  USERS_SUSPEND: 'users.suspend',
+  USERS_DELETE: 'users.delete',
+  ORGANIZATIONS_VIEW: 'organizations.view',
+  ORGANIZATIONS_CREATE: 'organizations.create',
+  ORGANIZATIONS_UPDATE: 'organizations.update',
+  ORGANIZATIONS_SUSPEND: 'organizations.suspend',
+  SUBSCRIPTIONS_VIEW: 'subscriptions.view',
+  SUBSCRIPTIONS_MANAGE: 'subscriptions.manage',
+  PRICING_MANAGE: 'pricing.manage',
+  PAYMENTS_VIEW: 'payments.view',
+  PAYMENTS_REFUND: 'payments.refund',
+  MEETINGS_MANAGE: 'meetings.manage',
+  WEBINARS_MANAGE: 'webinars.manage',
+  CLASSROOMS_MANAGE: 'classrooms.manage',
+  ANALYTICS_VIEW: 'analytics.view',
+  SETTINGS_MANAGE: 'settings.manage',
+  SECURITY_AUDIT: 'security.audit',
+  ADMIN_MANAGE: 'admin.manage',
+} as const;
+
+export type PlatformPermission = (typeof PLATFORM_PERMISSIONS)[keyof typeof PLATFORM_PERMISSIONS];
+
+export const ALL_PLATFORM_PERMISSIONS: PlatformPermission[] = Object.values(PLATFORM_PERMISSIONS);
+
+export const PLATFORM_ROLE_DEFINITIONS: {
+  key: PlatformRole;
+  nameFa: string;
+  nameEn: string;
+  scope: 'platform' | 'organization' | 'session';
+  permissions: PlatformPermission[];
+}[] = [
+  {
+    key: PLATFORM_ROLES.SUPER_ADMIN,
+    nameFa: 'مدیر کل پلتفرم',
+    nameEn: 'Super Admin',
+    scope: 'platform',
+    permissions: ALL_PLATFORM_PERMISSIONS,
+  },
+  {
+    key: PLATFORM_ROLES.PLATFORM_ADMIN,
+    nameFa: 'مدیر عملیات پلتفرم',
+    nameEn: 'Platform Admin',
+    scope: 'platform',
+    permissions: ALL_PLATFORM_PERMISSIONS.filter((p) => p !== PLATFORM_PERMISSIONS.ADMIN_MANAGE),
+  },
+  {
+    key: PLATFORM_ROLES.SUPPORT_ADMIN,
+    nameFa: 'مدیر پشتیبانی',
+    nameEn: 'Support Admin',
+    scope: 'platform',
+    permissions: [
+      PLATFORM_PERMISSIONS.USERS_VIEW,
+      PLATFORM_PERMISSIONS.USERS_UPDATE,
+      PLATFORM_PERMISSIONS.ORGANIZATIONS_VIEW,
+      PLATFORM_PERMISSIONS.SUBSCRIPTIONS_VIEW,
+      PLATFORM_PERMISSIONS.PAYMENTS_VIEW,
+      PLATFORM_PERMISSIONS.ANALYTICS_VIEW,
+      PLATFORM_PERMISSIONS.SECURITY_AUDIT,
+    ],
+  },
+  {
+    key: PLATFORM_ROLES.ORGANIZATION_OWNER,
+    nameFa: 'مالک سازمان',
+    nameEn: 'Organization Owner',
+    scope: 'organization',
+    permissions: [
+      PLATFORM_PERMISSIONS.MEETINGS_MANAGE,
+      PLATFORM_PERMISSIONS.WEBINARS_MANAGE,
+      PLATFORM_PERMISSIONS.CLASSROOMS_MANAGE,
+    ],
+  },
+  {
+    key: PLATFORM_ROLES.ORGANIZATION_ADMIN,
+    nameFa: 'مدیر سازمان',
+    nameEn: 'Organization Admin',
+    scope: 'organization',
+    permissions: [
+      PLATFORM_PERMISSIONS.MEETINGS_MANAGE,
+      PLATFORM_PERMISSIONS.WEBINARS_MANAGE,
+      PLATFORM_PERMISSIONS.CLASSROOMS_MANAGE,
+    ],
+  },
+  {
+    key: PLATFORM_ROLES.ORGANIZATION_MANAGER,
+    nameFa: 'سرپرست سازمان',
+    nameEn: 'Organization Manager',
+    scope: 'organization',
+    permissions: [PLATFORM_PERMISSIONS.MEETINGS_MANAGE, PLATFORM_PERMISSIONS.CLASSROOMS_MANAGE],
+  },
+  {
+    key: PLATFORM_ROLES.INSTRUCTOR,
+    nameFa: 'مدرس',
+    nameEn: 'Instructor',
+    scope: 'session',
+    permissions: [PLATFORM_PERMISSIONS.CLASSROOMS_MANAGE, PLATFORM_PERMISSIONS.WEBINARS_MANAGE],
+  },
+  {
+    key: PLATFORM_ROLES.ASSISTANT,
+    nameFa: 'دستیار مدرس',
+    nameEn: 'Assistant',
+    scope: 'session',
+    permissions: [],
+  },
+  {
+    key: PLATFORM_ROLES.PARTICIPANT,
+    nameFa: 'فراگیر / شرکت‌کننده',
+    nameEn: 'Participant',
+    scope: 'session',
+    permissions: [],
+  },
+  {
+    key: PLATFORM_ROLES.GUEST,
+    nameFa: 'مهمان',
+    nameEn: 'Guest',
+    scope: 'session',
+    permissions: [],
+  },
+];
+
+export const PLATFORM_CUSTOM_PERMISSIONS_MARKER = '__custom__';
+
+export function resolveEffectivePlatformPermissions(
+  platformRole: string | null | undefined,
+  explicitPermissions: string[] | null | undefined,
+  isSuperAdmin?: boolean,
+): PlatformPermission[] {
+  if (isSuperAdmin || platformRole === PLATFORM_ROLES.SUPER_ADMIN) {
+    return ALL_PLATFORM_PERMISSIONS;
+  }
+  const valid = new Set<string>(ALL_PLATFORM_PERMISSIONS);
+  if (Array.isArray(explicitPermissions) && explicitPermissions.includes(PLATFORM_CUSTOM_PERMISSIONS_MARKER)) {
+    const narrowed = new Set<PlatformPermission>();
+    for (const p of explicitPermissions) {
+      if (valid.has(p)) narrowed.add(p as PlatformPermission);
+    }
+    return Array.from(narrowed);
+  }
+  const roleDef = PLATFORM_ROLE_DEFINITIONS.find((r) => r.key === platformRole);
+  const merged = new Set<PlatformPermission>(roleDef?.permissions ?? []);
+  if (Array.isArray(explicitPermissions)) {
+    for (const p of explicitPermissions) {
+      if (valid.has(p)) merged.add(p as PlatformPermission);
+    }
+  }
+  return Array.from(merged);
+}
+
+export function isPlatformAdminRole(platformRole: string | null | undefined, isSuperAdmin?: boolean): boolean {
+  if (isSuperAdmin) return true;
+  return (
+    platformRole === PLATFORM_ROLES.SUPER_ADMIN ||
+    platformRole === PLATFORM_ROLES.PLATFORM_ADMIN ||
+    platformRole === PLATFORM_ROLES.SUPPORT_ADMIN
+  );
+}
+
 export interface PermissionGroup {
   id: string;
   labelFa: string;

@@ -14,12 +14,29 @@ export const users = pgTable('users', {
   id: serial('id').primaryKey(),
   uuid: uuid('uuid').defaultRandom().notNull().unique(),
   uid: text('uid').notNull().unique(),
-  email: text('email').notNull(),
+  username: text('username').unique(),
+  email: text('email').default('').notNull(),
   displayName: text('display_name').notNull(),
+  firstName: text('first_name'),
+  lastName: text('last_name'),
+  phone: text('phone'),
+  passwordHash: text('password_hash'),
   avatarUrl: text('avatar_url'),
   preferredLocale: text('preferred_locale').default('fa').notNull(),
   preferredTheme: text('preferred_theme').default('system').notNull(),
   isSuperAdmin: boolean('is_super_admin').default(false).notNull(),
+  platformRole: text('platform_role').default('PARTICIPANT').notNull(),
+  platformPermissions: jsonb('platform_permissions').$type<string[]>().default([]).notNull(),
+  status: text('status').default('active').notNull(),
+  mustChangePassword: boolean('must_change_password').default(false).notNull(),
+  failedLoginAttempts: integer('failed_login_attempts').default(0).notNull(),
+  lockedUntil: timestamp('locked_until'),
+  lastLoginAt: timestamp('last_login_at'),
+  adminNotes: text('admin_notes').default('').notNull(),
+  mfaSecret: text('mfa_secret'),
+  mfaEnabled: boolean('mfa_enabled').default(false).notNull(),
+  isGuest: boolean('is_guest').default(false).notNull(),
+  guestExpiresAt: timestamp('guest_expires_at'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
@@ -41,27 +58,54 @@ export const plans = pgTable('plans', {
   nameEn: text('name_en').notNull(),
   targetFa: text('target_fa').notNull(),
   targetEn: text('target_en').notNull(),
+  descriptionFa: text('description_fa').default('').notNull(),
+  descriptionEn: text('description_en').default('').notNull(),
   monthlyToman: integer('monthly_toman').notNull(),
   annualToman: integer('annual_toman').notNull(),
+  currency: text('currency').default('TOMAN').notNull(),
+  introMonthlyToman: integer('intro_monthly_toman'),
+  promoMonthlyToman: integer('promo_monthly_toman'),
+  trialDays: integer('trial_days').default(0).notNull(),
   maxParticipants: integer('max_participants').notNull(),
   maxDurationMinutes: integer('max_duration_minutes').notNull(),
+  maxConcurrentEvents: integer('max_concurrent_events').default(1).notNull(),
+  maxRooms: integer('max_rooms').default(1).notNull(),
   maxMembers: integer('max_members').notNull(),
   recordingAllowed: boolean('recording_allowed').default(false).notNull(),
   storageQuotaMb: integer('storage_quota_mb').default(500).notNull(),
   aiMonthlyCredits: integer('ai_monthly_credits').default(0).notNull(),
   breakoutAllowed: boolean('breakout_allowed').default(false).notNull(),
   whiteboardProAllowed: boolean('whiteboard_pro_allowed').default(false).notNull(),
+  apiAllowed: boolean('api_allowed').default(false).notNull(),
+  webhooksAllowed: boolean('webhooks_allowed').default(false).notNull(),
+  featureFlags: jsonb('feature_flags').$type<Record<string, boolean>>().default({}).notNull(),
+  addons: jsonb('addons').$type<string[]>().default([]).notNull(),
+  version: integer('version').default(1).notNull(),
   isActive: boolean('is_active').default(true).notNull(),
+  isArchived: boolean('is_archived').default(false).notNull(),
 });
 
 export const organizations = pgTable('organizations', {
   id: uuid('id').defaultRandom().primaryKey(),
   name: text('name').notNull(),
   slug: text('slug').notNull().unique(),
+  description: text('description').default('').notNull(),
   workspaceType: text('workspace_type').default('personal').notNull(),
   logoUrl: text('logo_url'),
   currencyDisplay: text('currency_display').default('toman').notNull(),
   emergencyDisabled: boolean('emergency_disabled').default(false).notNull(),
+  status: text('status').default('active').notNull(),
+  customLimits: jsonb('custom_limits')
+    .$type<{
+      maxMembers?: number;
+      maxParticipants?: number;
+      storageQuotaMb?: number;
+      suspendSessionCreation?: boolean;
+      disabledServices?: string[];
+    }>()
+    .default({})
+    .notNull(),
+  adminNotes: text('admin_notes').default('').notNull(),
   ownerUserId: integer('owner_user_id')
     .references(() => users.id)
     .notNull(),
@@ -386,6 +430,12 @@ export const subscriptions = pgTable('subscriptions', {
     .notNull(),
   billingPeriod: text('billing_period').default('monthly').notNull(),
   status: text('status').default('active').notNull(),
+  priceSnapshotToman: integer('price_snapshot_toman').default(0).notNull(),
+  planVersion: integer('plan_version').default(1).notNull(),
+  discountToman: integer('discount_toman').default(0).notNull(),
+  promoLabel: text('promo_label'),
+  overrideLimits: jsonb('override_limits').$type<Record<string, unknown>>().default({}).notNull(),
+  trialEndsAt: timestamp('trial_ends_at'),
   currentPeriodEnd: timestamp('current_period_end'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
@@ -395,15 +445,24 @@ export const payments = pgTable('payments', {
   organizationId: uuid('organization_id')
     .references(() => organizations.id, { onDelete: 'cascade' })
     .notNull(),
+  userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
   subscriptionId: uuid('subscription_id').references(() => subscriptions.id),
   planId: integer('plan_id')
     .references(() => plans.id)
     .notNull(),
   billingPeriod: text('billing_period').default('monthly').notNull(),
   amountToman: integer('amount_toman').notNull(),
+  discountToman: integer('discount_toman').default(0).notNull(),
+  couponCode: text('coupon_code'),
+  invoiceNumber: text('invoice_number'),
   provider: text('provider').default('sandbox').notNull(),
+  gatewayConfigId: text('gateway_config_id'),
   status: text('status').default('pending').notNull(),
   referenceCode: text('reference_code').notNull().unique(),
+  refundedToman: integer('refunded_toman').default(0).notNull(),
+  refundReason: text('refund_reason'),
+  refundedAt: timestamp('refunded_at'),
+  metadata: jsonb('metadata').$type<Record<string, unknown>>().default({}).notNull(),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
@@ -546,9 +605,203 @@ export const webinarRegistrations = pgTable('webinar_registrations', {
   paidAt: timestamp('paid_at'),
 });
 
+export const userSessions = pgTable('user_sessions', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  tokenHash: text('token_hash').notNull().unique(),
+  isGuest: boolean('is_guest').default(false).notNull(),
+  rememberMe: boolean('remember_me').default(false).notNull(),
+  userAgent: text('user_agent').default('').notNull(),
+  ipAddress: text('ip_address').default('').notNull(),
+  expiresAt: timestamp('expires_at').notNull(),
+  lastActiveAt: timestamp('last_active_at').defaultNow().notNull(),
+  revokedAt: timestamp('revoked_at'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const passwordResetTokens = pgTable('password_reset_tokens', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  tokenHash: text('token_hash').notNull().unique(),
+  expiresAt: timestamp('expires_at').notNull(),
+  usedAt: timestamp('used_at'),
+  createdByAdminId: integer('created_by_admin_id').references(() => users.id),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const platformSettings = pgTable('platform_settings', {
+  id: integer('id').primaryKey(),
+  identity: jsonb('identity')
+    .$type<{
+      productName: string;
+      descriptionFa: string;
+      descriptionEn: string;
+      supportEmail: string;
+      supportPhone: string;
+      defaultTheme: 'light' | 'dark' | 'system';
+      defaultLocale: 'fa' | 'en';
+    }>()
+    .notNull(),
+  registration: jsonb('registration')
+    .$type<{
+      allowRegistration: boolean;
+      allowGuestMode: boolean;
+      allowOptionalGoogleOAuth: boolean;
+      minUsernameLength: number;
+      minPasswordLength: number;
+      requireStrongPassword: boolean;
+      sessionTtlHours: number;
+      rememberMeDays: number;
+      maxFailedLogins: number;
+      lockoutMinutes: number;
+    }>()
+    .notNull(),
+  limits: jsonb('limits')
+    .$type<{
+      maxParticipantsPerEvent: number;
+      defaultEventMaxParticipants: number;
+      maxOrgsPerUser: number;
+      defaultStorageQuotaMb: number;
+      maxConcurrentSessions: number;
+      apiRateLimitPerMin: number;
+    }>()
+    .notNull(),
+  featureFlags: jsonb('feature_flags')
+    .$type<{
+      registration: boolean;
+      guestMode: boolean;
+      aiFeatures: boolean;
+      recording: boolean;
+      breakoutRooms: boolean;
+      advancedAnalytics: boolean;
+      apiAccess: boolean;
+      webhooks: boolean;
+      organizations: boolean;
+      promotions: boolean;
+    }>()
+    .notNull(),
+  paymentGateways: jsonb('payment_gateways')
+    .$type<{
+      activeProvider: 'sandbox' | 'zarinpal' | 'idpay' | 'custom_iran_psp';
+      currency: 'TOMAN' | 'IRR';
+      refundsSupported: boolean;
+      merchantLabel: string;
+    }>()
+    .notNull(),
+  bootstrapCompleted: boolean('bootstrap_completed').default(false).notNull(),
+  updatedByUserId: integer('updated_by_user_id').references(() => users.id),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const planPriceVersions = pgTable('plan_price_versions', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  planId: integer('plan_id')
+    .references(() => plans.id, { onDelete: 'cascade' })
+    .notNull(),
+  version: integer('version').notNull(),
+  monthlyToman: integer('monthly_toman').notNull(),
+  annualToman: integer('annual_toman').notNull(),
+  currency: text('currency').default('TOMAN').notNull(),
+  changedByUserId: integer('changed_by_user_id').references(() => users.id),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const subscriptionHistory = pgTable('subscription_history', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  subscriptionId: uuid('subscription_id').references(() => subscriptions.id, { onDelete: 'set null' }),
+  organizationId: uuid('organization_id')
+    .references(() => organizations.id, { onDelete: 'cascade' })
+    .notNull(),
+  action: text('action').notNull(),
+  fromPlanId: integer('from_plan_id').references(() => plans.id),
+  toPlanId: integer('to_plan_id').references(() => plans.id),
+  actorUserId: integer('actor_user_id').references(() => users.id),
+  notes: text('notes').default('').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const platformCoupons = pgTable('platform_coupons', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  code: text('code').notNull().unique(),
+  discountType: text('discount_type').default('percent').notNull(),
+  discountValue: integer('discount_value').notNull(),
+  startsAt: timestamp('starts_at'),
+  expiresAt: timestamp('expires_at'),
+  maxUses: integer('max_uses').default(100).notNull(),
+  perUserLimit: integer('per_user_limit').default(1).notNull(),
+  perOrgLimit: integer('per_org_limit').default(1).notNull(),
+  usedCount: integer('used_count').default(0).notNull(),
+  allowedPlanSlugs: jsonb('allowed_plan_slugs').$type<string[]>().default([]).notNull(),
+  active: boolean('active').default(true).notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const platformCouponRedemptions = pgTable('platform_coupon_redemptions', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  couponId: uuid('coupon_id')
+    .references(() => platformCoupons.id, { onDelete: 'cascade' })
+    .notNull(),
+  organizationId: uuid('organization_id')
+    .references(() => organizations.id, { onDelete: 'cascade' })
+    .notNull(),
+  userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
+  paymentId: uuid('payment_id').references(() => payments.id, { onDelete: 'set null' }),
+  discountToman: integer('discount_toman').default(0).notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const securityEvents = pgTable('security_events', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
+  username: text('username'),
+  eventType: text('event_type').notNull(),
+  severity: text('severity').default('info').notNull(),
+  ipAddress: text('ip_address').default('').notNull(),
+  userAgent: text('user_agent').default('').notNull(),
+  details: jsonb('details').$type<Record<string, unknown>>().default({}).notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const announcements = pgTable('announcements', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  titleFa: text('title_fa').notNull(),
+  titleEn: text('title_en').default('').notNull(),
+  bodyFa: text('body_fa').notNull(),
+  bodyEn: text('body_en').default('').notNull(),
+  audience: text('audience').default('all').notNull(),
+  targetOrgIds: jsonb('target_org_ids').$type<string[]>().default([]).notNull(),
+  targetPlanSlugs: jsonb('target_plan_slugs').$type<string[]>().default([]).notNull(),
+  status: text('status').default('draft').notNull(),
+  scheduledAt: timestamp('scheduled_at'),
+  expiresAt: timestamp('expires_at'),
+  createdByUserId: integer('created_by_user_id').references(() => users.id),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const supportRecords = pgTable('support_records', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
+  organizationId: uuid('organization_id').references(() => organizations.id, { onDelete: 'set null' }),
+  category: text('category').default('technical').notNull(),
+  priority: text('priority').default('normal').notNull(),
+  status: text('status').default('open').notNull(),
+  subject: text('subject').notNull(),
+  description: text('description').default('').notNull(),
+  assignedAdminId: integer('assigned_admin_id').references(() => users.id),
+  resolutionNotes: text('resolution_notes').default('').notNull(),
+  internalNotes: text('internal_notes').default('').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
 export const usersRelations = relations(users, ({ many }) => ({
   memberships: many(organizationMemberships),
   ownedOrganizations: many(organizations),
+  sessions: many(userSessions),
 }));
 
 export const organizationsRelations = relations(organizations, ({ many }) => ({

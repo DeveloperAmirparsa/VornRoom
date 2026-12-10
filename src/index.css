@@ -1,4 +1,4 @@
-﻿@import "tailwindcss";
+@import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
@@ -471,3 +471,146 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* ============================================================================
+   Frosted Violet Custom Palette Scrollbars & Scroll Menu Surfaces
+   ============================================================================ */
+:root {
+  scrollbar-color: rgba(147, 80, 115, 0.55) rgba(80, 45, 85, 0.06);
+  scrollbar-width: thin;
+}
+
+.dark {
+  scrollbar-color: rgba(246, 219, 192, 0.45) rgba(255, 255, 255, 0.05);
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: rgba(80, 45, 85, 0.05);
+  border-radius: 9999px;
+}
+
+.dark ::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, rgba(80, 45, 85, 0.65), rgba(147, 80, 115, 0.72));
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, #502D55, #935073);
+  border: 1px solid transparent;
+  background-clip: padding-box;
+}
+
+.dark ::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, rgba(147, 80, 115, 0.8), rgba(246, 219, 192, 0.62));
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+.dark ::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, #935073, #F6DBC0);
+  border: 1px solid transparent;
+  background-clip: padding-box;
+}
+
+/* Dedicated rich palette scroll container for sidebars, drawers & lists */
+.fv-palette-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #935073 rgba(80, 45, 85, 0.08);
+  scroll-behavior: smooth;
+  overscroll-behavior: contain;
+}
+
+.dark .fv-palette-scroll {
+  scrollbar-color: #F6DBC0 rgba(246, 219, 192, 0.08);
+}
+
+.fv-palette-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.fv-palette-scroll::-webkit-scrollbar-track {
+  background: rgba(80, 45, 85, 0.07);
+  border-radius: 9999px;
+  margin-block: 6px;
+}
+
+.dark .fv-palette-scroll::-webkit-scrollbar-track {
+  background: rgba(246, 219, 192, 0.06);
+}
+
+.fv-palette-scroll::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, #502D55 0%, #935073 60%, #E7B798 100%);
+  border-radius: 9999px;
+  border: none;
+}
+
+.fv-palette-scroll-hide {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.fv-palette-scroll-hide::-webkit-scrollbar {
+  display: none;
+}
+
+/* ============================================================================
+   Mobile Safe-Area & Touch-First Responsive Utilities
+   ============================================================================ */
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+.pt-safe {
+  padding-top: max(0.25rem, env(safe-area-inset-top));
+}
+
+.fv-page-container {
+  width: 100%;
+  max-width: min(92rem, 100%);
+  margin-inline: auto;
+}
+
+/* ============================================================================
+   Smart TV & Keyboard Spatial Focus System (10-Foot UI)
+   ============================================================================ */
+:focus-visible {
+  outline: 2px solid #935073;
+  outline-offset: 2px;
+}
+
+.dark :focus-visible {
+  outline: 2px solid #F6DBC0;
+  outline-offset: 2px;
+}
+
+:root[data-tv='true'] {
+  font-size: 18px;
+}
+
+:root[data-tv='true'] button:focus-visible,
+:root[data-tv='true'] a:focus-visible,
+:root[data-tv='true'] input:focus-visible,
+:root[data-tv='true'] select:focus-visible,
+:root[data-tv='true'] [data-nav-item]:focus-visible {
+  outline: 3px solid #F6DBC0;
+  outline-offset: 3px;
+  box-shadow: 0 0 0 6px rgba(147, 80, 115, 0.45);
+  transform: scale(1.02);
+}
+
+:root[data-tv='true'] button,
+:root[data-tv='true'] [data-nav-item] {
+  min-height: 48px;
+}
+

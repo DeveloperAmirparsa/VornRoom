@@ -34,15 +34,22 @@ function loadFirebase() {
   return bootstrapPromise;
 }
 
-export async function signInWithGoogle(): Promise<void> {
+export async function signInWithGoogle(): Promise<string | null> {
   const { auth, mod } = await loadFirebase();
   const provider = new mod.GoogleAuthProvider();
-  await mod.signInWithPopup(auth, provider);
+  const cred = await mod.signInWithPopup(auth, provider);
+  return cred.user ? cred.user.getIdToken() : null;
 }
 
 export async function logOut(): Promise<void> {
-  const { auth, mod } = await loadFirebase();
-  await mod.signOut(auth);
+  if (!bootstrapPromise && !cachedUser) return;
+  try {
+    const { auth, mod } = await loadFirebase();
+    await mod.signOut(auth);
+  } catch {
+    // ignore optional firebase signout failure
+  }
+  cachedUser = null;
 }
 
 /** Subscribes to Firebase auth state, loading the SDK if it is not loaded yet. */
@@ -73,19 +80,19 @@ export function getCurrentUser(): User | null {
   return cachedUser;
 }
 
+export async function getOptionalFirebaseIdToken(): Promise<string | null> {
+  if (!bootstrapPromise && !cachedUser) return null;
+  try {
+    const { auth } = await loadFirebase();
+    await auth.authStateReady();
+    if (!auth.currentUser) return null;
+    return await auth.currentUser.getIdToken();
+  } catch {
+    return null;
+  }
+}
+
 export async function authFetch(input: string, init: RequestInit = {}): Promise<Response> {
-  const { auth, mod } = await loadFirebase();
-  await auth.authStateReady();
-  const user = auth.currentUser;
-  if (!user) {
-    throw new Error('User must be signed in.');
-  }
-  const token = await user.getIdToken();
-  const headers = new Headers(init.headers);
-  headers.set('Authorization', `Bearer ${token}`);
-  if (typeof init.body === 'string' && !headers.has('Content-Type')) {
-    headers.set('Content-Type', 'application/json');
-  }
-  void mod;
-  return fetch(input, { ...init, headers });
+  const mod = await import('./authClient.ts');
+  return mod.authFetch(input, init);
 }

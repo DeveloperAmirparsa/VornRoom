@@ -215,7 +215,7 @@ const DuskAmbientOrbs: React.FC = () => (
 );
 
 export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => {
-  const { locale, setLocale, theme, setTheme, firebaseUser, profile, navigate } = useApp();
+  const { locale, setLocale, theme, setTheme, firebaseUser, isGuest, profile, navigate } = useApp();
   const isFa = locale === 'fa';
   const t = COPY[locale];
 
@@ -1840,7 +1840,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
   // PRE-JOIN LOBBY / DEVICE TEST
   if (!roomToken) {
     const needsAuthFirst =
-      !firebaseUser && (roomInfo.joinPolicy === 'authenticated' || !roomInfo.guestEnabled);
+      (!firebaseUser || isGuest) && (roomInfo.joinPolicy === 'authenticated' || !roomInfo.guestEnabled);
 
     return (
       <div className="relative min-h-screen bg-[var(--fv-canvas)] text-[var(--fv-ink)] flex flex-col overflow-x-clip">
@@ -2924,7 +2924,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
                 </button>
               </div>
 
-              <div className="flex-1 overflow-y-auto p-4 space-y-4">
+              <div className="flex-1 overflow-y-auto fv-palette-scroll p-4 space-y-4">
                 {/* PARTICIPANTS PANEL */}
                 {sidePanel === 'participants' && (
                   <>
@@ -3676,7 +3676,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
       </div>
 
       {/* Bottom Control Dock - overflow-visible prevents reaction picker clipping */}
-      <footer className="relative z-40 min-h-16 py-1.5 shrink-0 px-2 sm:px-6 border-t border-[var(--fv-border)] fv-glass flex items-center justify-between gap-1.5 sm:gap-2 overflow-visible">
+      <footer className="relative z-40 min-h-16 py-1.5 pb-safe shrink-0 px-2 sm:px-6 border-t border-[var(--fv-border)] fv-glass flex items-center justify-between gap-1.5 sm:gap-2 overflow-visible">
         <div className="flex items-center flex-wrap gap-1 sm:gap-2">
           <motion.button
             whileTap={{ scale: 0.94 }}
@@ -3887,7 +3887,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
               initial={{ opacity: 0, scale: 0.94, y: 10 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.94, y: 10 }}
-              className="fv-glass w-full max-w-md rounded-[26px] p-6 space-y-4 max-h-[90dvh] overflow-y-auto"
+              className="fv-glass w-full max-w-md rounded-[26px] p-6 pb-safe space-y-4 max-h-[90dvh] overflow-y-auto fv-palette-scroll"
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">

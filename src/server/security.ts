@@ -10,7 +10,7 @@ import { promisify } from 'node:util';
 import type { NextFunction, Request, Response } from 'express';
 import { and, eq } from 'drizzle-orm';
 import { db } from '../db/index.ts';
-import { auditEvents, webhookDeliveries, webhookEndpoints } from '../db/schema.ts';
+import { auditEvents, securityEvents, webhookDeliveries, webhookEndpoints } from '../db/schema.ts';
 
 const execFileAsync = promisify(execFile);
 const require = createRequire(import.meta.url);
@@ -423,3 +423,270 @@ export async function dispatchWebhookEvent(
     console.error('Webhook dispatch failed:', err);
   }
 }
+
+export const SESSION_COOKIE_NAME = 'vorn_session';
+
+export function hashPassword(password: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 64, { N: 16384, r: 8, p: 1 }).toString('hex');
+  return `scrypt$16384$8$1$${salt}$${derived}`;
+}
+
+export function verifyPassword(password: string, stored: string): boolean {
+  try {
+    if (stored.startsWith('scrypt$')) {
+      const parts = stored.split('$');
+      if (parts.length !== 6) return false;
+      const N = Number(parts[1]);
+      const r = Number(parts[2]);
+      const p = Number(parts[3]);
+      const salt = parts[4];
+      const expectedHex = parts[5];
+      if (!salt || !expectedHex || !Number.isFinite(N) || !Number.isFinite(r) || !Number.isFinite(p)) {
+        return false;
+      }
+      const derived = crypto.scryptSync(password, salt, 64, { N, r, p });
+      const expected = Buffer.from(expectedHex, 'hex');
+      return derived.length === expected.length && crypto.timingSafeEqual(derived, expected);
+    }
+    return verifySecret(password, stored);
+  } catch {
+    return false;
+  }
+}
+
+export function evaluatePasswordStrength(
+  password: string,
+  minLength = 8,
+  requireStrong = true,
+): { valid: boolean; score: number; issues: string[] } {
+  const issues: string[] = [];
+  if (password.length < minLength) issues.push(`min_length_${minLength}`);
+  const hasLower = /[a-z]/.test(password);
+  const hasUpper = /[A-Z]/.test(password);
+  const hasDigit = /\d/.test(password);
+  const hasSymbol = /[^a-zA-Z0-9]/.test(password);
+
+  if (requireStrong) {
+    if (!hasLower && !hasUpper) issues.push('needs_letter');
+    if (!hasDigit) issues.push('needs_digit');
+  }
+
+  let score = 0;
+  if (password.length >= minLength) score += 1;
+  if (password.length >= 12) score += 1;
+  if (hasLower && hasUpper) score += 1;
+  if (hasDigit) score += 1;
+  if (hasSymbol) score += 1;
+
+  return {
+    valid: issues.length === 0,
+    score: Math.min(4, score),
+    issues,
+  };
+}
+
+export function hashSessionToken(rawToken: string): string {
+  return crypto.createHash('sha256').update(rawToken).digest('hex');
+}
+
+export function generateSessionToken(): string {
+  return crypto.randomBytes(36).toString('base64url');
+}
+
+export function parseCookieValue(req: Request, cookieName: string): string | null {
+  const header = req.headers.cookie;
+  if (!header) return null;
+  const parts = header.split(';');
+  for (const part of parts) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const k = part.slice(0, idx).trim();
+    if (k === cookieName) {
+      return decodeURIComponent(part.slice(idx + 1).trim());
+    }
+  }
+  return null;
+}
+
+function isHttpsRequest(req: Request): boolean {
+  const proto = String(req.headers['x-forwarded-proto'] || '').toLowerCase();
+  return req.secure || proto.includes('https') || process.env['NODE_ENV'] === 'production';
+}
+
+export function setSessionCookie(res: Response, req: Request, token: string, expiresAt: Date): void {
+  const maxAgeSec = Math.max(60, Math.floor((expiresAt.getTime() - Date.now()) / 1000));
+  const https = isHttpsRequest(req);
+  const segments = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'Path=/',
+    `Max-Age=${maxAgeSec}`,
+    `Expires=${expiresAt.toUTCString()}`,
+    'HttpOnly',
+    https ? 'SameSite=None' : 'SameSite=Lax',
+  ];
+  if (https) {
+    segments.push('Secure');
+    segments.push('Partitioned');
+  }
+  res.setHeader('Set-Cookie', segments.join('; '));
+}
+
+export function clearSessionCookie(res: Response, req: Request): void {
+  const https = isHttpsRequest(req);
+  const segments = [
+    `${SESSION_COOKIE_NAME}=`,
+    'Path=/',
+    'Max-Age=0',
+    'Expires=Thu, 01 Jan 1970 00:00:00 GMT',
+    'HttpOnly',
+    https ? 'SameSite=None' : 'SameSite=Lax',
+  ];
+  if (https) {
+    segments.push('Secure');
+    segments.push('Partitioned');
+  }
+  res.setHeader('Set-Cookie', segments.join('; '));
+}
+
+export function isSameOriginOrTrustedRequest(req: Request): boolean {
+  const method = req.method.toUpperCase();
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return true;
+  if (req.headers.authorization || req.headers['x-requested-with']) return true;
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  try {
+    const originHost = new URL(String(origin)).host.toLowerCase();
+    const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').toLowerCase();
+    if (!reqHost) return true;
+    return originHost === reqHost || originHost.startsWith('localhost:') || originHost.startsWith('127.0.0.1:');
+  } catch {
+    return false;
+  }
+}
+
+const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+
+function base32Encode(buf: Buffer): string {
+  let bits = 0;
+  let value = 0;
+  let output = '';
+  for (const byte of buf) {
+    value = (value << 8) | byte;
+    bits += 8;
+    while (bits >= 5) {
+      output += BASE32_ALPHABET[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) {
+    output += BASE32_ALPHABET[(value << (5 - bits)) & 31];
+  }
+  return output;
+}
+
+function base32Decode(str: string): Buffer {
+  const clean = str.toUpperCase().replace(/[^A-Z2-7]/g, '');
+  let bits = 0;
+  let value = 0;
+  const bytes: number[] = [];
+  for (const ch of clean) {
+    const idx = BASE32_ALPHABET.indexOf(ch);
+    if (idx === -1) continue;
+    value = (value << 5) | idx;
+    bits += 5;
+    if (bits >= 8) {
+      bytes.push((value >>> (bits - 8)) & 0xff);
+      bits -= 8;
+    }
+  }
+  return Buffer.from(bytes);
+}
+
+export function generateTotpSecret(): string {
+  return base32Encode(crypto.randomBytes(20));
+}
+
+export function buildTotpUri(secret: string, accountLabel: string, issuer = 'VornRoom'): string {
+  const label = encodeURIComponent(`${issuer}:${accountLabel}`);
+  return `otpauth://totp/${label}?secret=${secret}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=6&period=30`;
+}
+
+export function verifyTotpCode(secret: string, code: string): boolean {
+  const cleanCode = code.replace(/\s+/g, '');
+  if (!/^\d{6}$/.test(cleanCode)) return false;
+  const key = base32Decode(secret);
+  const currentStep = Math.floor(Date.now() / 1000 / 30);
+  for (let offset = -1; offset <= 1; offset++) {
+    const step = currentStep + offset;
+    const counter = Buffer.alloc(8);
+    counter.writeBigUInt64BE(BigInt(step));
+    const hmac = crypto.createHmac('sha1', key).update(counter).digest();
+    const dynOffset = hmac[hmac.length - 1] & 0x0f;
+    const binary =
+      ((hmac[dynOffset] & 0x7f) << 24) |
+      ((hmac[dynOffset + 1] & 0xff) << 16) |
+      ((hmac[dynOffset + 2] & 0xff) << 8) |
+      (hmac[dynOffset + 3] & 0xff);
+    const otp = String(binary % 1_000_000).padStart(6, '0');
+    if (crypto.timingSafeEqual(Buffer.from(otp), Buffer.from(cleanCode))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export async function recordSecurityEvent(params: {
+  userId?: number | null;
+  username?: string | null;
+  eventType: string;
+  severity?: 'info' | 'warning' | 'critical';
+  req?: Request;
+  details?: Record<string, unknown>;
+}) {
+  try {
+    const ipAddress = params.req ? String(params.req.ip || params.req.socket?.remoteAddress || '') : '';
+    const userAgent = params.req ? String(params.req.headers['user-agent'] || '').slice(0, 260) : '';
+    await db.insert(securityEvents).values({
+      userId: params.userId ?? null,
+      username: params.username ?? null,
+      eventType: params.eventType,
+      severity: params.severity ?? 'info',
+      ipAddress,
+      userAgent,
+      details: params.details ?? {},
+    });
+  } catch (err) {
+    console.error('Security event insert failed:', err);
+  }
+}
+
+export function sanitizeUser<T extends Record<string, unknown>>(user: T): Omit<T, 'passwordHash' | 'mfaSecret'> {
+  const { passwordHash: _pw, mfaSecret: _mfa, ...safe } = user;
+  return safe;
+}
+
+const apiDurations: number[] = [];
+let totalApiRequests = 0;
+let totalApiErrors = 0;
+
+export function recordApiRequestMetric(durationMs: number, statusCode: number): void {
+  totalApiRequests += 1;
+  if (statusCode >= 500) totalApiErrors += 1;
+  apiDurations.push(durationMs);
+  if (apiDurations.length > 200) apiDurations.shift();
+}
+
+export function getApiMetricsSnapshot() {
+  const avgLatencyMs =
+    apiDurations.length > 0
+      ? Math.round((apiDurations.reduce((a, b) => a + b, 0) / apiDurations.length) * 10) / 10
+      : 0;
+  return {
+    totalApiRequests,
+    totalApiErrors,
+    errorRatePercent: totalApiRequests > 0 ? Math.round((totalApiErrors / totalApiRequests) * 1000) / 10 : 0,
+    avgLatencyMs,
+  };
+}
+

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   BarChart3,
@@ -14,8 +14,12 @@ import {
   Globe,
   KeyRound,
   LogOut,
+  Menu,
   Monitor,
   Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Pencil,
   Plus,
   Search,
   Shield,
@@ -45,6 +49,8 @@ import type {
 } from '../shared/types.ts';
 import { VornLogoIcon } from './VornLogoIcon.tsx';
 import { PerformanceModeSelect } from './PerformanceModeSelect.tsx';
+import { AccountSettingsModal } from './AccountSettingsModal.tsx';
+import { PaletteScrollMenu, type ScrollMenuGroup, type ScrollMenuItem } from './PaletteScrollMenu.tsx';
 
 type DashTab =
   | 'sessions'
@@ -74,6 +80,7 @@ export const OrganizerDashboard: React.FC = () => {
   const t = COPY[locale];
 
   const [tab, setTab] = useState<DashTab>('sessions');
+  const [accountOpen, setAccountOpen] = useState(false);
   const [sessions, setSessions] = useState<SessionRecord[]>([]);
   const [members, setMembers] = useState<any[]>([]);
   const [roles, setRoles] = useState<any[]>([]);
@@ -167,9 +174,16 @@ export const OrganizerDashboard: React.FC = () => {
   const [csvPaste, setCsvPaste] = useState('');
   const [importPreview, setImportPreview] = useState<any[] | null>(null);
 
-  // Custom role form
+  // Custom & Editable Role form
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [editingRoleId, setEditingRoleId] = useState<string | null>(null);
+  const [editingRoleKey, setEditingRoleKey] = useState<string | null>(null);
+  const [editingRoleIsSystem, setEditingRoleIsSystem] = useState(false);
   const [customRoleNameFa, setCustomRoleNameFa] = useState('');
+  const [customRoleNameEn, setCustomRoleNameEn] = useState('');
   const [customRoleCaps, setCustomRoleCaps] = useState<string[]>([CAPABILITIES.SESSION_CREATE, CAPABILITIES.ATTENDANCE_VIEW]);
+  const [roleSaving, setRoleSaving] = useState(false);
 
   // Attendance correction modal
   const [correctTarget, setCorrectTarget] = useState<AttendanceRow | null>(null);
@@ -274,7 +288,7 @@ export const OrganizerDashboard: React.FC = () => {
           setAuditEvents(ad.events || []);
         }
       } else if (tab === 'admin' && profile?.isSuperAdmin) {
-        const r = await authFetch('/api/admin/overview');
+        const r = await authFetch('/api/admin/organizations');
         if (r.ok) setAdminData(await r.json());
       }
     } catch (err) {
@@ -619,20 +633,77 @@ export const OrganizerDashboard: React.FC = () => {
     }
   };
 
-  const handleCreateCustomRole = async (e: React.FormEvent) => {
+  const startEditRole = (role: any) => {
+    setErrorMsg(null);
+    setEditingRoleId(role.id);
+    setEditingRoleKey(role.key || null);
+    setEditingRoleIsSystem(Boolean(role.isSystem));
+    setCustomRoleNameFa(role.nameFa || '');
+    setCustomRoleNameEn(role.nameEn || '');
+    setCustomRoleCaps(Array.isArray(role.capabilities) ? [...role.capabilities] : []);
+  };
+
+  const resetRoleForm = () => {
+    setEditingRoleId(null);
+    setEditingRoleKey(null);
+    setEditingRoleIsSystem(false);
+    setCustomRoleNameFa('');
+    setCustomRoleNameEn('');
+    setCustomRoleCaps([CAPABILITIES.SESSION_CREATE, CAPABILITIES.ATTENDANCE_VIEW]);
+  };
+
+  const handleSaveRole = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeOrg || !customRoleNameFa.trim()) return;
-    const resp = await authFetch(`/api/orgs/${activeOrg.id}/roles`, {
-      method: 'POST',
-      body: JSON.stringify({
-        nameFa: customRoleNameFa.trim(),
-        nameEn: customRoleNameFa.trim(),
-        capabilities: customRoleCaps,
-      }),
-    });
-    if (resp.ok) {
-      setCustomRoleNameFa('');
+    setRoleSaving(true);
+    setErrorMsg(null);
+    try {
+      const endpoint = editingRoleId
+        ? `/api/orgs/${activeOrg.id}/roles/${editingRoleId}`
+        : `/api/orgs/${activeOrg.id}/roles`;
+      const method = editingRoleId ? 'PATCH' : 'POST';
+      const resp = await authFetch(endpoint, {
+        method,
+        body: JSON.stringify({
+          nameFa: customRoleNameFa.trim(),
+          nameEn: (customRoleNameEn || customRoleNameFa).trim(),
+          capabilities: customRoleCaps,
+        }),
+      });
+      const d = await resp.json();
+      if (!resp.ok) throw new Error(d.error || (isFa ? 'ذخیره نقش ناموفق بود.' : 'Failed to save role'));
+      const wasEdit = Boolean(editingRoleId);
+      resetRoleForm();
       await loadTabData();
+      await refreshMe();
+      setNotice(
+        wasEdit
+          ? isFa ? 'نقش و دسترسی‌ها به‌روزرسانی شد.' : 'Role capabilities updated.'
+          : isFa ? 'نقش جدید با موفقیت ساخته شد.' : 'Custom role created.',
+      );
+      setTimeout(() => setNotice(null), 3500);
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Role update failed');
+    } finally {
+      setRoleSaving(false);
+    }
+  };
+
+  const handleUpdateMemberRole = async (memberId: string, nextRoleId: string) => {
+    if (!activeOrg || !nextRoleId) return;
+    setErrorMsg(null);
+    try {
+      const resp = await authFetch(`/api/orgs/${activeOrg.id}/members/${memberId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ roleId: nextRoleId }),
+      });
+      const d = await resp.json();
+      if (!resp.ok) throw new Error(d.error || 'Failed to update member role');
+      await loadTabData();
+      setNotice(isFa ? 'نقش عضو تغییر یافت.' : 'Member role updated.');
+      setTimeout(() => setNotice(null), 3000);
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to update member role');
     }
   };
 
@@ -761,18 +832,98 @@ export const OrganizerDashboard: React.FC = () => {
     }
   };
 
-  if (!activeOrg) return null;
+  const dashGroups: ScrollMenuGroup[] = useMemo(
+    () => [
+      { id: 'live', label: isFa ? 'کلاس و آموزش' : 'Live Learning' },
+      { id: 'team', label: isFa ? 'تیم و دسترسی' : 'Team & RBAC' },
+      { id: 'insights', label: isFa ? 'گزارش و آرشیو' : 'Analytics & Media' },
+      { id: 'ops', label: isFa ? 'تنظیمات و مالی' : 'Billing & API' },
+    ],
+    [isFa],
+  );
 
-  const sidebarItems: { id: DashTab; labelFa: string; labelEn: string; icon: any; show: boolean }[] = [
-    { id: 'sessions', labelFa: 'جلسه‌ها', labelEn: 'Sessions', icon: Video, show: true },
-    { id: 'members', labelFa: 'اعضا', labelEn: 'Members', icon: Users, show: true },
-    { id: 'roles', labelFa: 'نقش‌ها', labelEn: 'Roles', icon: Shield, show: hasCap(CAPABILITIES.ROLE_MANAGE) },
-    { id: 'attendance', labelFa: 'حضور و غیاب', labelEn: 'Attendance', icon: BarChart3, show: hasCap(CAPABILITIES.ATTENDANCE_VIEW) },
-    { id: 'recordings', labelFa: 'ضبط و خلاصه', labelEn: 'Recordings & AI', icon: Sparkles, show: hasCap(CAPABILITIES.RECORDING_DOWNLOAD) || hasCap(CAPABILITIES.AI_VIEW) },
-    { id: 'billing', labelFa: 'اشتراک و مالی', labelEn: 'Billing (Toman)', icon: CreditCard, show: hasCap(CAPABILITIES.BILLING_MANAGE) },
-    { id: 'developers', labelFa: 'API و گزارش', labelEn: 'API & Audit', icon: KeyRound, show: true },
-    { id: 'admin', labelFa: 'مدیریت کل', labelEn: 'Platform Admin', icon: Activity, show: Boolean(profile?.isSuperAdmin) },
-  ];
+  const dashScrollItems: ScrollMenuItem[] = useMemo(() => {
+    const raw: (ScrollMenuItem & { show: boolean })[] = [
+      {
+        id: 'sessions',
+        label: isFa ? 'جلسه‌ها و وبینارها' : 'Sessions & Webinars',
+        subtitle: isFa ? 'ساخت اتاق، بلیط‌فروشی' : 'Rooms & ticketing',
+        icon: Video,
+        groupId: 'live',
+        badge: sessions.length > 0 ? sessions.length : undefined,
+        accent: 'plum',
+        show: true,
+      },
+      {
+        id: 'members',
+        label: isFa ? 'اعضا و فراگیران' : 'Members & Roster',
+        subtitle: isFa ? 'دعوت، ایمپورت اکسل' : 'Invites & CSV import',
+        icon: Users,
+        groupId: 'team',
+        badge: members.length > 0 ? members.length : undefined,
+        accent: 'rose',
+        show: true,
+      },
+      {
+        id: 'roles',
+        label: isFa ? 'نقش‌ها و دسترسی‌ها' : 'Roles & Permissions',
+        subtitle: isFa ? 'ساخت و ویرایش سطح دسترسی' : 'Custom RBAC matrix',
+        icon: Shield,
+        groupId: 'team',
+        badge: roles.length > 0 ? roles.length : undefined,
+        accent: 'plum',
+        show: hasCap(CAPABILITIES.ROLE_MANAGE),
+      },
+      {
+        id: 'attendance',
+        label: isFa ? 'حضور و غیاب' : 'Attendance Logs',
+        subtitle: isFa ? 'گزارش زمان و خروجی اکسل' : 'Presence & XLSX export',
+        icon: BarChart3,
+        groupId: 'insights',
+        accent: 'emerald',
+        show: hasCap(CAPABILITIES.ATTENDANCE_VIEW),
+      },
+      {
+        id: 'recordings',
+        label: isFa ? 'ضبط و هوش مصنوعی' : 'Recordings & AI',
+        subtitle: isFa ? 'ویدیوی جلسات و خلاصه' : 'MP4 & transcripts',
+        icon: Sparkles,
+        groupId: 'insights',
+        accent: 'peach',
+        show: hasCap(CAPABILITIES.RECORDING_DOWNLOAD) || hasCap(CAPABILITIES.AI_VIEW),
+      },
+      {
+        id: 'billing',
+        label: isFa ? 'اشتراک و مالی' : 'Billing (Toman)',
+        subtitle: isFa ? 'پلن فعلی و فاکتورها' : 'Plans & settlement',
+        icon: CreditCard,
+        groupId: 'ops',
+        accent: 'amber',
+        show: hasCap(CAPABILITIES.BILLING_MANAGE),
+      },
+      {
+        id: 'developers',
+        label: isFa ? 'API و گزارش ممیزی' : 'API & Audit Log',
+        subtitle: isFa ? 'کلیدها و وب‌هوک‌ها' : 'Keys, webhooks & audit',
+        icon: KeyRound,
+        groupId: 'ops',
+        accent: 'rose',
+        show: true,
+      },
+      {
+        id: 'admin',
+        label: isFa ? 'مدیریت کل سازمان‌ها' : 'Tenant Controls',
+        subtitle: isFa ? 'ابزار مدیر پلتفرم' : 'Platform oversight',
+        icon: Activity,
+        groupId: 'ops',
+        accent: 'plum',
+        show: Boolean(profile?.isSuperAdmin),
+      },
+    ];
+    return raw.filter((item) => item.show);
+  }, [isFa, sessions.length, members.length, roles.length, activeOrg?.capabilities, profile?.isSuperAdmin]);
+
+  if (!activeOrg) return null;
 
   const checklistDoneCount = ['firstRoom', 'copyLink', 'deviceCheck', 'moderationCheck'].filter((k) => checklist[k]).length;
 
@@ -794,156 +945,254 @@ export const OrganizerDashboard: React.FC = () => {
         />
       </div>
 
-      {/* Frosted Sidebar */}
-      <aside className="relative z-10 hidden lg:flex w-64 shrink-0 flex-col justify-between fv-glass border-e border-[var(--fv-border)] p-4">
-        <div className="space-y-6">
-          <div className="flex items-center justify-between px-2 pt-1">
-            <button
-              type="button"
-              onClick={() => navigate('/')}
-              dir="ltr"
-              className="flex items-center gap-2.5 cursor-pointer group"
-            >
-              <VornLogoIcon size="sm" />
-              <span className="font-vorn-wordmark text-[28px] leading-none group-hover:opacity-85 transition-opacity">
-                {t.brand}
-              </span>
-            </button>
-          </div>
+      {/* Desktop Custom Palette Scroll Sidebar */}
+      <aside
+        className={`relative z-20 hidden lg:flex shrink-0 flex-col fv-glass border-e border-[var(--fv-border)] sticky top-0 h-[100dvh] transition-all duration-300 ${
+          sidebarCollapsed ? 'w-[84px]' : 'w-72'
+        }`}
+      >
+        <PaletteScrollMenu
+          items={dashScrollItems}
+          groups={dashGroups}
+          activeId={tab}
+          onSelect={(id) => setTab(id as DashTab)}
+          locale={locale}
+          layoutIdPrefix="dashScrollDesktop"
+          collapsed={sidebarCollapsed}
+          searchable={!sidebarCollapsed}
+          headerSlot={
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                {!sidebarCollapsed && (
+                  <button
+                    type="button"
+                    onClick={() => navigate('/')}
+                    dir="ltr"
+                    className="flex items-center gap-2 cursor-pointer group min-w-0"
+                  >
+                    <VornLogoIcon size="sm" />
+                    <span className="font-vorn-wordmark text-[26px] leading-none group-hover:opacity-85 transition-opacity truncate">
+                      {t.brand}
+                    </span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setSidebarCollapsed((v) => !v)}
+                  aria-label="Toggle sidebar"
+                  className="h-9 w-9 rounded-[11px] fv-solid-panel inline-flex items-center justify-center cursor-pointer shrink-0 mx-auto"
+                >
+                  {sidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
+                </button>
+              </div>
 
-          {/* Organization Switcher + Logo */}
-          <div className="p-3 rounded-[16px] fv-glass-blue space-y-2.5">
-            <div className="flex items-center gap-2.5">
-              {activeOrg.logoUrl ? (
-                <img
-                  src={activeOrg.logoUrl}
-                  alt={activeOrg.name}
-                  className="w-9 h-9 rounded-[10px] object-cover border border-[var(--fv-border)]"
-                />
-              ) : (
-                <div className="w-9 h-9 rounded-[10px] vd-btn-primary flex items-center justify-center font-bold text-sm">
-                  {activeOrg.name.slice(0, 1)}
+              {!sidebarCollapsed && (
+                <div className="p-3 rounded-[16px] fv-glass-blue space-y-2">
+                  <div className="flex items-center gap-2.5">
+                    {activeOrg.logoUrl ? (
+                      <img
+                        src={activeOrg.logoUrl}
+                        alt={activeOrg.name}
+                        className="w-9 h-9 rounded-[10px] object-cover border border-[var(--fv-border)] shrink-0"
+                      />
+                    ) : (
+                      <div className="w-9 h-9 rounded-[10px] vd-btn-primary flex items-center justify-center font-bold text-sm shrink-0">
+                        {activeOrg.name.slice(0, 1)}
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <select
+                        aria-label="Active workspace"
+                        value={activeOrg.id}
+                        onChange={(e) => setActiveOrgId(e.target.value)}
+                        className="w-full bg-transparent text-xs font-semibold truncate focus:outline-none cursor-pointer"
+                      >
+                        {organizations.map((o) => (
+                          <option key={o.id} value={o.id} className="text-slate-900">
+                            {o.name}
+                          </option>
+                        ))}
+                      </select>
+                      <div className="text-[11px] text-[var(--fv-muted)] truncate">
+                        {isFa ? `${activeOrg.roleNameFa} · ${activeOrg.planNameFa}` : `${activeOrg.roleNameEn} · ${activeOrg.planNameEn}`}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] pt-1.5 border-t border-[var(--fv-border)]">
+                    {hasCap(CAPABILITIES.ORG_SETTINGS) && (
+                      <label className="text-[#502D55] dark:text-[#F6DBC0] font-medium hover:underline cursor-pointer">
+                        {isFa ? 'تغییر لوگو' : 'Upload logo'}
+                        <input type="file" accept="image/*" onChange={handleLogoUpload} className="hidden" />
+                      </label>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setNewOrgModal(true)}
+                      className="text-[#935073] dark:text-[#F6DBC0] font-medium hover:underline cursor-pointer"
+                    >
+                      {isFa ? '+ فضای جدید' : '+ New org'}
+                    </button>
+                  </div>
                 </div>
               )}
-              <div className="min-w-0 flex-1">
-                <select
-                  aria-label="Active workspace"
-                  value={activeOrg.id}
-                  onChange={(e) => setActiveOrgId(e.target.value)}
-                  className="w-full bg-transparent text-xs font-semibold truncate focus:outline-none cursor-pointer"
-                >
-                  {organizations.map((o) => (
-                    <option key={o.id} value={o.id} className="text-slate-900">
-                      {o.name}
-                    </option>
-                  ))}
-                </select>
-                <div className="text-[11px] text-[var(--fv-muted)] truncate">
-                  {isFa ? `${activeOrg.roleNameFa} · ${activeOrg.planNameFa}` : `${activeOrg.roleNameEn} · ${activeOrg.planNameEn}`}
-                </div>
-              </div>
             </div>
-
-            <div className="flex items-center justify-between text-[11px] pt-1.5 border-t border-[var(--fv-border)]">
-              {hasCap(CAPABILITIES.ORG_SETTINGS) && (
-                <label className="text-[#502D55] dark:text-[#F6DBC0] font-medium hover:underline cursor-pointer">
-                  {isFa ? 'تغییر لوگو' : 'Upload logo'}
-                  <input type="file" accept="image/*" onChange={handleLogoUpload} className="hidden" />
-                </label>
+          }
+          footerSlot={
+            <div className="space-y-2.5">
+              {!sidebarCollapsed && (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="inline-flex rounded-[10px] p-0.5 fv-glass-blue">
+                      {[
+                        { id: 'light', icon: Sun },
+                        { id: 'dark', icon: Moon },
+                        { id: 'system', icon: Monitor },
+                      ].map((m) => {
+                        const MIcon = m.icon;
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => setTheme(m.id as any)}
+                            className={`p-1.5 rounded-[8px] cursor-pointer transition-colors ${
+                              theme === m.id ? 'bg-white/90 dark:bg-[#502D55] shadow-sm' : 'text-[var(--fv-muted)]'
+                            }`}
+                          >
+                            <MIcon className="w-3.5 h-3.5" />
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setLocale(isFa ? 'en' : 'fa')}
+                      className="px-2.5 py-1.5 rounded-[10px] fv-glass-blue text-xs inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Globe className="w-3.5 h-3.5 text-[#935073] dark:text-[#F6DBC0]" />
+                      <span>{isFa ? 'EN' : 'FA'}</span>
+                    </button>
+                  </div>
+                  <PerformanceModeSelect />
+                </>
               )}
               <button
                 type="button"
-                onClick={() => setNewOrgModal(true)}
-                className="text-[#935073] dark:text-[#F6DBC0] font-medium hover:underline cursor-pointer"
+                onClick={signOut}
+                aria-label={isFa ? 'خروج' : 'Sign Out'}
+                className="w-full h-9 px-3 rounded-[10px] text-xs font-medium text-rose-600 dark:text-rose-300 hover:bg-rose-500/10 flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
               >
-                {isFa ? '+ فضای جدید' : '+ New org'}
+                <LogOut className="w-3.5 h-3.5 shrink-0" />
+                {!sidebarCollapsed && <span>{isFa ? 'خروج' : 'Sign Out'}</span>}
               </button>
             </div>
-          </div>
+          }
+        />
+      </aside>
 
-          <nav className="space-y-1">
-            {sidebarItems
-              .filter((i) => i.show)
-              .map((item) => {
-                const Icon = item.icon;
-                const active = tab === item.id;
+      {/* Tablet Slide-over Drawer (sm -> lg) */}
+      {mobileDrawerOpen && (
+        <div
+          onClick={() => setMobileDrawerOpen(false)}
+          className="fixed inset-0 z-50 bg-[#160A1A]/60 backdrop-blur-sm lg:hidden flex"
+        >
+          <aside
+            onClick={(e) => e.stopPropagation()}
+            className="w-80 max-w-[86vw] h-full fv-glass border-e border-[var(--fv-border)] flex flex-col p-3"
+          >
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-[var(--fv-border)]">
+              <div className="flex items-center gap-2.5">
+                <VornLogoIcon size="sm" />
+                <div>
+                  <div dir="ltr" className="font-vorn-wordmark text-2xl leading-none">{t.brand}</div>
+                  <div className="text-[11px] font-semibold text-[#935073] dark:text-[#F6DBC0]">{activeOrg.name}</div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileDrawerOpen(false)}
+                className="h-9 w-9 rounded-[10px] fv-solid-panel inline-flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto fv-palette-scroll py-3 space-y-4">
+              {dashGroups.map((grp) => {
+                const groupItems = dashScrollItems.filter((i) => i.groupId === grp.id);
+                if (groupItems.length === 0) return null;
                 return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setTab(item.id)}
-                    className={`relative w-full flex items-center gap-2.5 px-3 py-2.5 rounded-[12px] text-sm font-medium cursor-pointer transition-colors ${
-                      active
-                        ? 'text-[#F8F4E9]'
-                        : 'text-[var(--fv-muted)] hover:text-[var(--fv-ink)] hover:bg-[var(--fv-glass-secondary)]'
-                    }`}
-                  >
-                    {active && (
-                      <motion.span
-                        layoutId="dashNavPill"
-                        transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                        className="absolute inset-0 rounded-[12px] vd-btn-primary -z-0"
-                      />
-                    )}
-                    <Icon className="w-4 h-4 shrink-0 relative z-10" />
-                    <span className="truncate relative z-10">{isFa ? item.labelFa : item.labelEn}</span>
-                  </button>
-                );
-              })}
-          </nav>
-        </div>
-
-        <div className="space-y-3 pt-4 border-t border-[var(--fv-border)]">
-          <div className="flex items-center justify-between gap-2">
-            <div className="inline-flex rounded-[10px] p-0.5 fv-glass-blue">
-              {[
-                { id: 'light', icon: Sun },
-                { id: 'dark', icon: Moon },
-                { id: 'system', icon: Monitor },
-              ].map((m) => {
-                const MIcon = m.icon;
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => setTheme(m.id as any)}
-                    className={`p-1.5 rounded-[8px] cursor-pointer transition-colors ${
-                      theme === m.id ? 'bg-white/90 dark:bg-[#502D55] shadow-sm' : 'text-[var(--fv-muted)]'
-                    }`}
-                  >
-                    <MIcon className="w-3.5 h-3.5" />
-                  </button>
+                  <div key={grp.id} className="space-y-1">
+                    <div className="px-2 text-[11px] font-bold text-[#935073] dark:text-[#F6DBC0]">{grp.label}</div>
+                    {groupItems.map((item) => {
+                      const Icon = item.icon;
+                      const active = tab === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => {
+                            setTab(item.id as DashTab);
+                            setMobileDrawerOpen(false);
+                          }}
+                          className={`w-full min-h-[44px] px-3 rounded-[12px] text-xs font-semibold flex items-center justify-between gap-2 cursor-pointer ${
+                            active ? 'vd-btn-primary' : 'hover:bg-[#502D55]/10 dark:hover:bg-[#F6DBC0]/10'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2.5 truncate">
+                            <Icon className="w-4 h-4 shrink-0" />
+                            <span className="truncate">{item.label}</span>
+                          </span>
+                          {item.badge !== undefined && <span className="font-mono-tabular text-[11px]">{item.badge}</span>}
+                        </button>
+                      );
+                    })}
+                  </div>
                 );
               })}
             </div>
-            <button
-              type="button"
-              onClick={() => setLocale(isFa ? 'en' : 'fa')}
-              className="px-2.5 py-1.5 rounded-[10px] fv-glass-blue text-xs inline-flex items-center gap-1 cursor-pointer"
-            >
-              <Globe className="w-3.5 h-3.5 text-[#935073] dark:text-[#F6DBC0]" />
-              <span>{isFa ? 'EN' : 'FA'}</span>
-            </button>
-          </div>
-
-          <PerformanceModeSelect />
-
-          <button
-            type="button"
-            onClick={signOut}
-            className="w-full h-9 px-3 rounded-[10px] text-xs font-medium text-rose-600 dark:text-rose-300 hover:bg-rose-500/10 flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            <span>{isFa ? 'خروج' : 'Sign Out'}</span>
-          </button>
+            <div className="pt-3 border-t border-[var(--fv-border)] space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => setLocale(isFa ? 'en' : 'fa')}
+                  className="h-9 px-3 rounded-[10px] fv-solid-panel text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Globe className="w-3.5 h-3.5" />
+                  <span>{isFa ? 'English' : 'فارسی'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNewOrgModal(true)}
+                  className="h-9 px-3 rounded-[10px] fv-solid-panel text-xs font-medium cursor-pointer"
+                >
+                  {isFa ? '+ فضای جدید' : '+ New Org'}
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={signOut}
+                className="w-full h-10 rounded-[11px] bg-rose-600/12 text-rose-600 dark:text-rose-300 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" />
+                <span>{isFa ? 'خروج' : 'Sign Out'}</span>
+              </button>
+            </div>
+          </aside>
         </div>
-      </aside>
+      )}
 
       {/* Main Content */}
       <div className="relative z-10 flex-1 min-w-0 flex flex-col">
         {/* Top Workspace Header */}
-        <header className="h-16 px-4 sm:px-8 border-b border-[var(--fv-border)] fv-glass sticky top-0 z-20 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="min-h-16 px-4 sm:px-8 border-b border-[var(--fv-border)] fv-glass sticky top-0 z-20 flex items-center justify-between gap-3 pt-safe">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileDrawerOpen(true)}
+              aria-label="Open menu"
+              className="lg:hidden h-10 w-10 rounded-[11px] fv-solid-panel inline-flex items-center justify-center shrink-0 cursor-pointer"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
             <button
               type="button"
               onClick={() => navigate('/')}
@@ -953,20 +1202,38 @@ export const OrganizerDashboard: React.FC = () => {
               <VornLogoIcon size="xs" />
               <span className="font-vorn-wordmark text-[24px] leading-none">{t.brand}</span>
             </button>
-            <span className="text-sm font-semibold truncate">{activeOrg.name}</span>
-            <span className="text-xs text-[var(--fv-muted)] hidden sm:inline truncate">
+            <span className="text-sm font-semibold truncate hidden sm:inline">{activeOrg.name}</span>
+            <span className="text-xs text-[var(--fv-muted)] hidden md:inline truncate">
               · {profile?.displayName}
             </span>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {(profile?.isSuperAdmin || (profile?.platformPermissions?.length ?? 0) > 0) && (
+              <button
+                type="button"
+                onClick={() => navigate('/super-admin')}
+                className="h-10 px-3 rounded-[12px] fv-solid-panel text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer hover:border-[var(--fv-accent)]"
+              >
+                <Shield className="w-3.5 h-3.5 text-[#935073]" />
+                <span className="hidden sm:inline">{isFa ? 'مرکز کنترل کل' : 'Super Admin'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setAccountOpen(true)}
+              className="h-10 px-3 rounded-[12px] fv-solid-panel text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer hover:border-[var(--fv-accent)]"
+            >
+              <KeyRound className="w-3.5 h-3.5 text-[#935073]" />
+              <span className="hidden sm:inline">{isFa ? 'حساب کاربری' : 'Account'}</span>
+            </button>
             {hasCap(CAPABILITIES.SESSION_CREATE) && (
               <motion.button
                 type="button"
                 whileHover={{ scale: 1.02 }}
                 whileTap={{ scale: 0.97 }}
                 onClick={() => setShowCreateSession(true)}
-                className="h-10 px-4 sm:px-5 rounded-[12px] vd-btn-primary text-sm font-semibold inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
+                className="h-10 px-3.5 sm:px-5 rounded-[12px] vd-btn-primary text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 sm:gap-2 cursor-pointer whitespace-nowrap"
               >
                 <Plus className="w-4 h-4" />
                 <span>{t.startSession}</span>
@@ -975,25 +1242,20 @@ export const OrganizerDashboard: React.FC = () => {
           </div>
         </header>
 
-        {/* Mobile Tab Strip */}
-        <div className="lg:hidden flex items-center gap-1.5 overflow-x-auto px-4 py-2.5 border-b border-[var(--fv-border)] fv-glass">
-          {sidebarItems
-            .filter((i) => i.show)
-            .map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setTab(item.id)}
-                className={`px-3 py-1.5 rounded-[10px] text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
-                  tab === item.id ? 'vd-btn-primary' : 'fv-glass-blue text-[var(--fv-ink)]'
-                }`}
-              >
-                {isFa ? item.labelFa : item.labelEn}
-              </button>
-            ))}
+        {/* Mobile/Tablet Palette Scroll Ribbon + Mobile Bottom Bar */}
+        <div className="lg:hidden px-4 pt-3">
+          <PaletteScrollMenu
+            items={dashScrollItems}
+            groups={dashGroups}
+            activeId={tab}
+            onSelect={(id) => setTab(id as DashTab)}
+            locale={locale}
+            layoutIdPrefix="dashScrollMobile"
+            mobilePrimaryIds={['sessions', 'members', 'attendance', 'billing']}
+          />
         </div>
 
-        <main className="flex-1 p-4 sm:p-8 max-w-6xl w-full mx-auto space-y-6">
+        <main className="flex-1 p-4 sm:p-8 pb-24 sm:pb-10 fv-page-container space-y-6">
           <AnimatePresence>
             {notice && (
               <motion.div
@@ -1095,116 +1357,182 @@ export const OrganizerDashboard: React.FC = () => {
                     )}
                   </div>
                 ) : (
-                  <div className="fv-glass rounded-[20px] overflow-x-auto">
-                    <table className="w-full text-sm text-start">
-                      <thead className="border-b border-[var(--fv-border)] text-xs text-[var(--fv-muted)]">
-                        <tr>
-                          <th className="p-4 text-start">{isFa ? 'عنوان' : 'Title'}</th>
-                          <th className="p-4 text-start">{isFa ? 'نوع / ورود' : 'Template / Policy'}</th>
-                          <th className="p-4 text-start">{isFa ? 'وضعیت' : 'Status'}</th>
-                          <th className="p-4 text-start">{isFa ? 'شروع' : 'Started'}</th>
-                          <th className="p-4 text-end">{isFa ? 'کارها' : 'Actions'}</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[var(--fv-border)]">
-                        {sessions.map((s) => (
-                          <tr key={s.id} className="hover:bg-[var(--fv-glass-secondary)] transition-colors">
-                            <td className="p-4">
-                              <div className="font-semibold flex flex-wrap items-center gap-2">
-                                <span>{s.title}</span>
-                                {s.publicRegistrationEnabled && (
-                                  <span className="text-[11px] font-medium px-2 py-0.5 rounded-[7px] bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-400/30">
-                                    {isFa ? 'ثبت‌نام عمومی' : 'Public Reg'}
-                                  </span>
-                                )}
+                  <>
+                    {/* Mobile Cards (< md) */}
+                    <div className="md:hidden space-y-3">
+                      {sessions.map((s) => (
+                        <div key={s.id} className="fv-glass rounded-[18px] p-4 space-y-3 text-xs">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="font-bold text-sm truncate">{s.title}</div>
+                              <div className="text-[11px] text-[var(--fv-muted)] font-mono-tabular">
+                                {s.template} · {s.joinPolicy} · {formatNumber(s.participantCount ?? 0, locale)}/{formatNumber(s.maxParticipants, locale)}
                               </div>
-                              <div className="text-xs text-[var(--fv-muted)] font-mono-tabular mt-0.5">
-                                {s.id.slice(0, 8)} · {formatNumber(s.participantCount ?? 0, locale)} / {formatNumber(s.maxParticipants, locale)}
-                                {(s.registrationCount ?? 0) > 0 &&
-                                  ` · ${formatNumber(s.registrationCount ?? 0, locale)} ${isFa ? 'بلیط' : 'tickets'}`}
-                              </div>
-                            </td>
-                            <td className="p-4 text-xs">
-                              <span>{s.template}</span>
-                              <span className="mx-1.5">·</span>
-                              <span>{s.joinPolicy}</span>
-                            </td>
-                            <td className="p-4 text-xs font-medium">
-                              {s.status === 'active' ? (
-                                <span className="text-emerald-600 dark:text-emerald-400">
-                                  ● {isFa ? 'باز' : 'Active'}
-                                </span>
-                              ) : (
-                                <span className="text-[var(--fv-muted)]">
-                                  ■ {isFa ? 'بسته' : 'Closed'}
-                                </span>
-                              )}
-                            </td>
-                            <td className="p-4 text-xs font-mono-tabular">
-                              {formatDateTime(s.scheduledFor || s.startedAt, locale)}
-                            </td>
-                            <td className="p-4">
-                              <div className="flex flex-wrap items-center justify-end gap-1.5">
-                                {s.status === 'active' && (
-                                  <>
-                                    <button
-                                      type="button"
-                                      onClick={() => navigate(`/room/${s.id}`)}
-                                      className="h-8 px-3 rounded-[9px] vd-btn-primary text-xs font-medium cursor-pointer"
-                                    >
-                                      {t.joinRoom}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleCopyRoomLink(s.id)}
-                                      title={isFa ? 'کپی لینک ورود' : 'Copy room link'}
-                                      className="h-8 px-2.5 rounded-[9px] fv-glass-blue text-xs inline-flex items-center gap-1 cursor-pointer"
-                                    >
-                                      <Copy className="w-3.5 h-3.5" />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => openInvites(s.id)}
-                                      className="h-8 px-2.5 rounded-[9px] fv-glass-blue text-xs cursor-pointer"
-                                    >
-                                      {isFa ? 'دعوت' : 'Invites'}
-                                    </button>
-                                  </>
-                                )}
+                            </div>
+                            <span className={s.status === 'active' ? 'text-emerald-600 font-semibold shrink-0' : 'text-[var(--fv-muted)] shrink-0'}>
+                              {s.status === 'active' ? (isFa ? 'باز' : 'Active') : isFa ? 'بسته' : 'Closed'}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {s.status === 'active' && (
+                              <>
                                 <button
                                   type="button"
-                                  onClick={() => openTicketing(s.id)}
-                                  className="h-8 px-2.5 rounded-[9px] fv-glass-blue text-xs inline-flex items-center gap-1 cursor-pointer"
+                                  onClick={() => navigate(`/room/${s.id}`)}
+                                  className="h-9 px-3 rounded-[9px] vd-btn-primary font-semibold cursor-pointer"
                                 >
-                                  <Ticket className="w-3.5 h-3.5 text-[#935073] dark:text-[#F6DBC0]" />
-                                  <span>{isFa ? 'بلیط و ثبت‌نام' : 'Tickets'}</span>
+                                  {t.joinRoom}
                                 </button>
-                                {s.status === 'active' && s.publicRegistrationEnabled && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleCopyPublicRegLink(s.id)}
-                                    title={isFa ? 'کپی لینک ثبت‌نام عمومی' : 'Copy public registration link'}
-                                    className="h-8 px-2 rounded-[9px] fv-glass-blue text-xs inline-flex items-center cursor-pointer"
-                                  >
-                                    <ExternalLink className="w-3.5 h-3.5" />
-                                  </button>
-                                )}
-                                {s.status === 'active' && hasCap(CAPABILITIES.SESSION_END) && (
-                                  <button
-                                    type="button"
-                                    onClick={() => setCloseTargetId(s.id)}
-                                    className="h-8 px-2.5 rounded-[9px] text-rose-600 dark:text-rose-300 border border-rose-400/40 text-xs cursor-pointer hover:bg-rose-500/10"
-                                  >
-                                    {isFa ? 'بستن' : 'Close'}
-                                  </button>
-                                )}
-                              </div>
-                            </td>
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopyRoomLink(s.id)}
+                                  className="h-9 px-2.5 rounded-[9px] fv-glass-blue inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Copy className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openInvites(s.id)}
+                                  className="h-9 px-2.5 rounded-[9px] fv-glass-blue cursor-pointer"
+                                >
+                                  {isFa ? 'دعوت' : 'Invites'}
+                                </button>
+                              </>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => openTicketing(s.id)}
+                              className="h-9 px-2.5 rounded-[9px] fv-glass-blue inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Ticket className="w-3.5 h-3.5 text-[#935073] dark:text-[#F6DBC0]" />
+                              <span>{isFa ? 'بلیط' : 'Tickets'}</span>
+                            </button>
+                            {s.status === 'active' && hasCap(CAPABILITIES.SESSION_END) && (
+                              <button
+                                type="button"
+                                onClick={() => setCloseTargetId(s.id)}
+                                className="h-9 px-2.5 rounded-[9px] text-rose-600 border border-rose-400/40 cursor-pointer"
+                              >
+                                {isFa ? 'بستن' : 'Close'}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Desktop Table (>= md) */}
+                    <div className="hidden md:block fv-glass rounded-[20px] overflow-x-auto fv-palette-scroll">
+                      <table className="w-full text-sm text-start">
+                        <thead className="border-b border-[var(--fv-border)] text-xs text-[var(--fv-muted)]">
+                          <tr>
+                            <th className="p-4 text-start">{isFa ? 'عنوان' : 'Title'}</th>
+                            <th className="p-4 text-start">{isFa ? 'نوع / ورود' : 'Template / Policy'}</th>
+                            <th className="p-4 text-start">{isFa ? 'وضعیت' : 'Status'}</th>
+                            <th className="p-4 text-start">{isFa ? 'شروع' : 'Started'}</th>
+                            <th className="p-4 text-end">{isFa ? 'کارها' : 'Actions'}</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                        </thead>
+                        <tbody className="divide-y divide-[var(--fv-border)]">
+                          {sessions.map((s) => (
+                            <tr key={s.id} className="hover:bg-[var(--fv-glass-secondary)] transition-colors">
+                              <td className="p-4">
+                                <div className="font-semibold flex flex-wrap items-center gap-2">
+                                  <span>{s.title}</span>
+                                  {s.publicRegistrationEnabled && (
+                                    <span className="text-[11px] font-medium px-2 py-0.5 rounded-[7px] bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-400/30">
+                                      {isFa ? 'ثبت‌نام عمومی' : 'Public Reg'}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-xs text-[var(--fv-muted)] font-mono-tabular mt-0.5">
+                                  {s.id.slice(0, 8)} · {formatNumber(s.participantCount ?? 0, locale)} / {formatNumber(s.maxParticipants, locale)}
+                                  {(s.registrationCount ?? 0) > 0 &&
+                                    ` · ${formatNumber(s.registrationCount ?? 0, locale)} ${isFa ? 'بلیط' : 'tickets'}`}
+                                </div>
+                              </td>
+                              <td className="p-4 text-xs">
+                                <span>{s.template}</span>
+                                <span className="mx-1.5">·</span>
+                                <span>{s.joinPolicy}</span>
+                              </td>
+                              <td className="p-4 text-xs font-medium">
+                                {s.status === 'active' ? (
+                                  <span className="text-emerald-600 dark:text-emerald-400">
+                                    ● {isFa ? 'باز' : 'Active'}
+                                  </span>
+                                ) : (
+                                  <span className="text-[var(--fv-muted)]">
+                                    ■ {isFa ? 'بسته' : 'Closed'}
+                                  </span>
+                                )}
+                              </td>
+                              <td className="p-4 text-xs font-mono-tabular">
+                                {formatDateTime(s.scheduledFor || s.startedAt, locale)}
+                              </td>
+                              <td className="p-4">
+                                <div className="flex flex-wrap items-center justify-end gap-1.5">
+                                  {s.status === 'active' && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => navigate(`/room/${s.id}`)}
+                                        className="h-8 px-3 rounded-[9px] vd-btn-primary text-xs font-medium cursor-pointer"
+                                      >
+                                        {t.joinRoom}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleCopyRoomLink(s.id)}
+                                        title={isFa ? 'کپی لینک ورود' : 'Copy room link'}
+                                        className="h-8 px-2.5 rounded-[9px] fv-glass-blue text-xs inline-flex items-center gap-1 cursor-pointer"
+                                      >
+                                        <Copy className="w-3.5 h-3.5" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => openInvites(s.id)}
+                                        className="h-8 px-2.5 rounded-[9px] fv-glass-blue text-xs cursor-pointer"
+                                      >
+                                        {isFa ? 'دعوت' : 'Invites'}
+                                      </button>
+                                    </>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => openTicketing(s.id)}
+                                    className="h-8 px-2.5 rounded-[9px] fv-glass-blue text-xs inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <Ticket className="w-3.5 h-3.5 text-[#935073] dark:text-[#F6DBC0]" />
+                                    <span>{isFa ? 'بلیط و ثبت‌نام' : 'Tickets'}</span>
+                                  </button>
+                                  {s.status === 'active' && s.publicRegistrationEnabled && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleCopyPublicRegLink(s.id)}
+                                      title={isFa ? 'کپی لینک ثبت‌نام عمومی' : 'Copy public registration link'}
+                                      className="h-8 px-2 rounded-[9px] fv-glass-blue text-xs inline-flex items-center cursor-pointer"
+                                    >
+                                      <ExternalLink className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                  {s.status === 'active' && hasCap(CAPABILITIES.SESSION_END) && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setCloseTargetId(s.id)}
+                                      className="h-8 px-2.5 rounded-[9px] text-rose-600 dark:text-rose-300 border border-rose-400/40 text-xs cursor-pointer hover:bg-rose-500/10"
+                                    >
+                                      {isFa ? 'بستن' : 'Close'}
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
                 )}
               </motion.div>
             )}
@@ -1330,7 +1658,7 @@ export const OrganizerDashboard: React.FC = () => {
 
                 <div className="fv-glass rounded-[20px] p-5 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <h2 className="text-base font-bold">{isFa ? 'اعضای سازمان' : 'Organization Members'}</h2>
+                    <h2 className="text-base font-bold">{isFa ? 'اعضای سازمان و تخصیص نقش' : 'Organization Members & Role Assignment'}</h2>
                     <input
                       value={memberFilter}
                       onChange={(e) => setMemberFilter(e.target.value)}
@@ -1338,7 +1666,64 @@ export const OrganizerDashboard: React.FC = () => {
                       className="h-9 px-3 rounded-[9px] vd-surface-input text-xs"
                     />
                   </div>
-                  <div className="overflow-x-auto">
+
+                  {/* Mobile Member Cards (< md) */}
+                  <div className="md:hidden space-y-2.5">
+                    {members
+                      .filter((m) =>
+                        !memberFilter.trim() ||
+                        m.invitedEmail.toLowerCase().includes(memberFilter.toLowerCase()) ||
+                        (m.displayName || '').toLowerCase().includes(memberFilter.toLowerCase()),
+                      )
+                      .map((m) => (
+                        <div key={m.id} className="p-3.5 rounded-[14px] fv-glass-blue space-y-2.5 text-xs">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="font-bold truncate">{m.displayName || m.invitedEmail}</div>
+                              <div className="text-[11px] text-[var(--fv-muted)] truncate">{m.invitedEmail}</div>
+                            </div>
+                            <span className="font-mono-tabular shrink-0">{m.status}</span>
+                          </div>
+                          <div className="flex items-center justify-between gap-2">
+                            {hasCap(CAPABILITIES.MEMBER_MANAGE) && m.roleKey !== 'org_owner' ? (
+                              <select
+                                aria-label="Member role"
+                                value={m.roleId || ''}
+                                onChange={(e) => void handleUpdateMemberRole(m.id, e.target.value)}
+                                className="flex-1 h-9 px-2.5 rounded-[9px] vd-surface-input text-xs"
+                              >
+                                {roles
+                                  .filter((r) => r.key !== 'org_owner')
+                                  .map((r) => (
+                                    <option key={r.id} value={r.id}>
+                                      {isFa ? r.nameFa : r.nameEn}
+                                    </option>
+                                  ))}
+                              </select>
+                            ) : (
+                              <span className="font-semibold text-[#502D55] dark:text-[#F6DBC0]">
+                                {isFa ? m.roleNameFa : m.roleNameEn}
+                              </span>
+                            )}
+                            {hasCap(CAPABILITIES.MEMBER_MANAGE) && m.roleKey !== 'org_owner' && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await authFetch(`/api/orgs/${activeOrg.id}/members/${m.id}`, { method: 'DELETE' });
+                                  await loadTabData();
+                                }}
+                                className="h-9 px-3 rounded-[9px] text-rose-500 border border-rose-400/35 cursor-pointer"
+                              >
+                                {isFa ? 'حذف' : 'Remove'}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                  </div>
+
+                  {/* Desktop Member Table (>= md) */}
+                  <div className="hidden md:block overflow-x-auto fv-palette-scroll">
                     <table className="w-full text-sm">
                       <thead className="border-b border-[var(--fv-border)] text-xs text-[var(--fv-muted)]">
                         <tr>
@@ -1361,7 +1746,26 @@ export const OrganizerDashboard: React.FC = () => {
                                 <div className="font-medium">{m.displayName || m.invitedEmail}</div>
                                 <div className="text-xs text-[var(--fv-muted)]">{m.invitedEmail}</div>
                               </td>
-                              <td className="p-3 text-xs">{isFa ? m.roleNameFa : m.roleNameEn}</td>
+                              <td className="p-3 text-xs">
+                                {hasCap(CAPABILITIES.MEMBER_MANAGE) && m.roleKey !== 'org_owner' ? (
+                                  <select
+                                    aria-label="Member role"
+                                    value={m.roleId || ''}
+                                    onChange={(e) => void handleUpdateMemberRole(m.id, e.target.value)}
+                                    className="h-9 px-2.5 rounded-[9px] vd-surface-input text-xs"
+                                  >
+                                    {roles
+                                      .filter((r) => r.key !== 'org_owner')
+                                      .map((r) => (
+                                        <option key={r.id} value={r.id}>
+                                          {isFa ? r.nameFa : r.nameEn}
+                                        </option>
+                                      ))}
+                                  </select>
+                                ) : (
+                                  <span>{isFa ? m.roleNameFa : m.roleNameEn}</span>
+                                )}
+                              </td>
                               <td className="p-3 text-xs">{m.status}</td>
                               <td className="p-3 text-end">
                                 {hasCap(CAPABILITIES.MEMBER_MANAGE) && m.roleKey !== 'org_owner' && (
@@ -1396,16 +1800,52 @@ export const OrganizerDashboard: React.FC = () => {
                 transition={{ duration: 0.22 }}
                 className="grid grid-cols-1 lg:grid-cols-12 gap-6"
               >
-                <form onSubmit={handleCreateCustomRole} className="lg:col-span-6 fv-glass rounded-[20px] p-6 space-y-4">
-                  <h2 className="text-lg font-bold">{isFa ? 'ساخت نقش جدید' : 'Create Custom Role'}</h2>
-                  <input
-                    required
-                    value={customRoleNameFa}
-                    onChange={(e) => setCustomRoleNameFa(e.target.value)}
-                    placeholder={isFa ? 'نام نقش (مثلا: پشتیبان)' : 'Role title (e.g. Teaching Assistant)'}
-                    className="w-full h-11 px-4 rounded-[12px] vd-surface-input text-sm"
-                  />
-                  <div className="space-y-4 max-h-80 overflow-y-auto pe-1">
+                <form onSubmit={handleSaveRole} className="lg:col-span-6 fv-glass rounded-[20px] p-5 sm:p-6 space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-lg font-bold">
+                      {editingRoleId
+                        ? isFa ? `ویرایش نقش: ${customRoleNameFa}` : `Edit Role: ${customRoleNameEn || customRoleNameFa}`
+                        : isFa ? 'ساخت نقش جدید' : 'Create Custom Role'}
+                    </h2>
+                    {editingRoleId && (
+                      <button
+                        type="button"
+                        onClick={resetRoleForm}
+                        className="h-8 px-3 rounded-[9px] fv-solid-panel text-xs cursor-pointer"
+                      >
+                        {isFa ? 'انصراف از ویرایش' : 'New Role'}
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <input
+                      required
+                      disabled={editingRoleIsSystem}
+                      value={customRoleNameFa}
+                      onChange={(e) => setCustomRoleNameFa(e.target.value)}
+                      placeholder={isFa ? 'نام فارسی نقش (مثلا: پشتیبان)' : 'Role title FA'}
+                      className="w-full h-11 px-4 rounded-[12px] vd-surface-input text-sm disabled:opacity-65"
+                    />
+                    <input
+                      disabled={editingRoleIsSystem}
+                      dir="ltr"
+                      value={customRoleNameEn}
+                      onChange={(e) => setCustomRoleNameEn(e.target.value)}
+                      placeholder="English Title (optional)"
+                      className="w-full h-11 px-4 rounded-[12px] vd-surface-input text-sm disabled:opacity-65"
+                    />
+                  </div>
+
+                  {editingRoleIsSystem && (
+                    <div className="text-xs text-[var(--fv-muted)]">
+                      {isFa
+                        ? 'برای نقش‌های پیش‌فرض می‌توانید دسترسی‌ها را ویرایش کنید (نام نقش سیستمی ثابت است).'
+                        : 'Built-in role titles are fixed, while their capabilities can be customized.'}
+                    </div>
+                  )}
+
+                  <div className="space-y-4 max-h-80 overflow-y-auto fv-palette-scroll pe-2">
                     {PERMISSION_GROUPS.map((grp) => (
                       <div key={grp.id} className="space-y-2">
                         <div className="text-xs font-bold text-[#935073] dark:text-[#F6DBC0]">{isFa ? grp.labelFa : grp.labelEn}</div>
@@ -1413,7 +1853,7 @@ export const OrganizerDashboard: React.FC = () => {
                           {grp.items.map((cap) => {
                             const checked = customRoleCaps.includes(cap.key);
                             return (
-                              <label key={cap.key} className="flex items-center gap-2 text-xs cursor-pointer">
+                              <label key={cap.key} className="flex items-center gap-2 text-xs cursor-pointer py-0.5">
                                 <input
                                   type="checkbox"
                                   checked={checked}
@@ -1431,37 +1871,74 @@ export const OrganizerDashboard: React.FC = () => {
                       </div>
                     ))}
                   </div>
+
                   <button
                     type="submit"
-                    className="h-11 px-6 rounded-[12px] vd-btn-primary text-sm font-semibold cursor-pointer"
+                    disabled={roleSaving || editingRoleKey === 'org_owner'}
+                    className="h-11 px-6 rounded-[12px] vd-btn-primary text-sm font-semibold cursor-pointer disabled:opacity-50"
                   >
-                    {isFa ? 'ذخیره نقش' : 'Save Custom Role'}
+                    {roleSaving
+                      ? isFa ? 'در حال ذخیره...' : 'Saving...'
+                      : editingRoleId
+                        ? isFa ? 'ذخیره تغییرات نقش' : 'Update Role Capabilities'
+                        : isFa ? 'ذخیره نقش جدید' : 'Save Custom Role'}
                   </button>
                 </form>
 
                 <div className="lg:col-span-6 space-y-3">
-                  {roles.map((r) => (
-                    <div key={r.id} className="fv-glass rounded-[16px] p-4 flex items-center justify-between gap-3">
-                      <div>
-                        <div className="font-semibold text-sm">{isFa ? r.nameFa : r.nameEn}</div>
-                        <div className="text-xs text-[var(--fv-muted)] font-mono-tabular">
-                          {formatNumber(r.capabilities?.length || 0, locale)} {isFa ? 'دسترسی' : 'capabilities'} · {r.isSystem ? (isFa ? 'پیش‌فرض' : 'Built-in') : (isFa ? 'سفارشی' : 'Custom')}
+                  {roles.map((r) => {
+                    const isSelected = editingRoleId === r.id;
+                    return (
+                      <div
+                        key={r.id}
+                        className={`fv-glass rounded-[16px] p-4 flex items-center justify-between gap-3 transition-all ${
+                          isSelected ? 'ring-2 ring-[#935073] dark:ring-[#F6DBC0]' : ''
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="font-semibold text-sm truncate">{isFa ? r.nameFa : r.nameEn}</div>
+                          <div className="text-xs text-[var(--fv-muted)] font-mono-tabular">
+                            {formatNumber(r.capabilities?.length || 0, locale)} {isFa ? 'دسترسی' : 'capabilities'} ·{' '}
+                            {r.isSystem ? (isFa ? 'پیش‌فرض' : 'Built-in') : isFa ? 'سفارشی' : 'Custom'}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {r.key !== 'org_owner' && (
+                            <button
+                              type="button"
+                              onClick={() => startEditRole(r)}
+                              className="h-9 px-3 rounded-[9px] fv-solid-panel text-xs font-medium inline-flex items-center gap-1 cursor-pointer hover:border-[var(--fv-accent)]"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                              <span>{isFa ? 'ویرایش' : 'Edit'}</span>
+                            </button>
+                          )}
+                          {!r.isSystem && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                setErrorMsg(null);
+                                const resp = await authFetch(`/api/orgs/${activeOrg.id}/roles/${r.id}`, { method: 'DELETE' });
+                                const d = await resp.json();
+                                if (!resp.ok) {
+                                  setErrorMsg(d.error || 'Cannot delete role');
+                                  return;
+                                }
+                                if (editingRoleId === r.id) resetRoleForm();
+                                await loadTabData();
+                                setNotice(isFa ? 'نقش حذف شد.' : 'Role deleted.');
+                                setTimeout(() => setNotice(null), 3000);
+                              }}
+                              aria-label="Delete role"
+                              className="h-9 w-9 text-rose-500 hover:bg-rose-500/10 rounded-[9px] inline-flex items-center justify-center cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
                         </div>
                       </div>
-                      {!r.isSystem && (
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            await authFetch(`/api/orgs/${activeOrg.id}/roles/${r.id}`, { method: 'DELETE' });
-                            await loadTabData();
-                          }}
-                          className="p-2 text-rose-500 hover:bg-rose-500/10 rounded-[8px] cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      )}
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </motion.div>
             )}
@@ -1971,7 +2448,7 @@ export const OrganizerDashboard: React.FC = () => {
               exit={{ opacity: 0, scale: 0.94, y: 12 }}
               transition={{ type: 'spring', stiffness: 360, damping: 28 }}
               onSubmit={handleCreateSession}
-              className="fv-glass w-full max-w-lg rounded-[26px] p-5 sm:p-6 space-y-4 max-h-[90dvh] overflow-y-auto"
+              className="fv-glass w-full max-w-lg rounded-[26px] p-5 sm:p-6 space-y-4 max-h-[90dvh] overflow-y-auto fv-palette-scroll pb-safe"
             >
               <div className="flex items-center justify-between">
                 <h2 className="text-xl font-bold">{t.startSession}</h2>
@@ -2787,6 +3264,7 @@ export const OrganizerDashboard: React.FC = () => {
           </motion.div>
         )}
       </AnimatePresence>
+      <AccountSettingsModal open={accountOpen} onClose={() => setAccountOpen(false)} />
     </div>
   );
 };

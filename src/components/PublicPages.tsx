@@ -106,7 +106,7 @@ const cardReveal = {
 };
 
 export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
-  const { locale, route, navigate, firebaseUser } = useApp();
+  const { locale, route, navigate, firebaseUser, isGuest } = useApp();
   const t = COPY[locale];
   const path = route.split('?')[0];
   const isFa = locale === 'fa';
@@ -220,7 +220,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
   }, [path, route]);
 
   const startAction = () => {
-    if (firebaseUser) navigate('/dashboard');
+    if (firebaseUser && !isGuest) navigate('/dashboard');
     else onOpenAuth();
   };
 
@@ -410,8 +410,8 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
 
   if (path === '/classes') {
     return (
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-14 space-y-16">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-stretch">
+      <div className="fv-page-container px-4 sm:px-6 py-10 sm:py-14 space-y-14 sm:space-y-16">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-stretch">
           <motion.div
             initial={{ opacity: 0, y: 18 }}
             animate={{ opacity: 1, y: 0 }}
@@ -421,7 +421,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
             <div className="text-sm font-semibold text-[#935073] dark:text-[#F6DBC0]">
               {isFa ? 'کلاس آنلاین تعاملی' : 'Interactive Online Classes'}
             </div>
-            <h1 className="text-3xl sm:text-5xl font-bold leading-tight text-balance">
+            <h1 className="text-[clamp(1.75rem,3.6vw,3.1rem)] font-bold leading-tight text-balance">
               {isFa ? 'تدریس زنده با تخته سفید و حضور و غیاب خودکار' : 'Teach live with synchronized whiteboards and attendance'}
             </h1>
             <p className="text-base text-[var(--fv-muted)] leading-relaxed">
@@ -520,8 +520,8 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
     const effectiveTotal = Math.max(0, baseSubtotal - effectiveDiscount);
 
     return (
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-14 space-y-14">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-stretch">
+      <div className="fv-page-container px-4 sm:px-6 py-10 sm:py-14 space-y-12 sm:space-y-14">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-stretch">
           <motion.div
             initial={{ opacity: 0, y: 18 }}
             animate={{ opacity: 1, y: 0 }}
@@ -531,7 +531,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
             <div className="text-sm font-semibold text-[#935073] dark:text-[#F6DBC0]">
               {isFa ? 'وبینار و فروش بلیط به تومان' : 'Webinars & Toman Ticketing'}
             </div>
-            <h1 className="text-3xl sm:text-5xl font-bold leading-tight text-balance">
+            <h1 className="text-[clamp(1.75rem,3.6vw,3.1rem)] font-bold leading-tight text-balance">
               {isFa ? 'ثبت‌نام، فروش بلیط و برگزاری وبینار زنده' : 'Register, ticket in Toman, and host live webinars'}
             </h1>
             <p className="text-base text-[var(--fv-muted)] leading-relaxed">
@@ -783,14 +783,14 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              className="fixed inset-0 z-50 bg-black/60 backdrop-blur-md flex items-center justify-center p-4"
+              className="fixed inset-0 z-50 bg-black/60 backdrop-blur-md flex items-end sm:items-center justify-center sm:p-4"
             >
               <motion.div
                 initial={{ opacity: 0, scale: 0.94, y: 14 }}
                 animate={{ opacity: 1, scale: 1, y: 0 }}
                 exit={{ opacity: 0, scale: 0.94, y: 14 }}
                 transition={{ type: 'spring', stiffness: 360, damping: 28 }}
-                className="fv-glass w-full max-w-xl rounded-[26px] p-5 sm:p-7 space-y-5 max-h-[90dvh] overflow-y-auto"
+                className="fv-glass w-full max-w-xl rounded-t-[26px] sm:rounded-[26px] p-5 sm:p-7 pb-safe space-y-5 max-h-[90dvh] overflow-y-auto fv-palette-scroll"
               >
                 <div className="flex items-start justify-between gap-3">
                   <div>
@@ -1080,13 +1080,13 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
 
   if (path === '/pricing') {
     return (
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-14 space-y-12">
+      <div className="fv-page-container px-4 sm:px-6 py-10 sm:py-14 space-y-12">
         <motion.div
           initial={{ opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
           className="text-center max-w-2xl mx-auto space-y-4"
         >
-          <h1 className="text-3xl sm:text-4xl font-bold text-balance">
+          <h1 className="text-[clamp(1.75rem,3.4vw,2.75rem)] font-bold text-balance">
             {isFa ? 'تعرفه‌های شفاف به تومان' : 'Transparent Toman plans'}
           </h1>
           <p className="text-sm sm:text-base text-[var(--fv-muted)]">
@@ -1351,8 +1351,8 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
 
   if (path === '/about') {
     return (
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-14 space-y-16">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-stretch">
+      <div className="fv-page-container px-4 sm:px-6 py-10 sm:py-14 space-y-14 sm:space-y-16">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-stretch">
           <motion.div
             initial={{ opacity: 0, y: 18 }}
             animate={{ opacity: 1, y: 0 }}
@@ -1362,7 +1362,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
               <VornLogoIcon size="lg" />
               <span className="font-vorn-wordmark text-4xl inline-block">VornRoom</span>
             </div>
-            <h1 className="text-3xl sm:text-4xl font-bold text-balance">
+            <h1 className="text-[clamp(1.75rem,3.4vw,2.75rem)] font-bold text-balance">
               {isFa
                 ? 'ساده، امن و ساخته‌شده برای کلاس‌های آنلاین'
                 : 'Built for educators with transparent privacy'}
@@ -1483,10 +1483,10 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
 
   // Default Home Page ('/')
   return (
-    <div className="space-y-24 pb-10">
+    <div className="space-y-16 sm:space-y-24 pb-10">
       {/* Hero Section */}
-      <section className="max-w-6xl mx-auto px-4 sm:px-6 pt-12 sm:pt-16">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-stretch">
+      <section className="fv-page-container px-4 sm:px-6 pt-8 sm:pt-16">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-stretch">
           <motion.div
             initial={{ opacity: 0, y: 24 }}
             animate={{ opacity: 1, y: 0 }}
@@ -1497,7 +1497,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
               <VornLogoIcon size="xs" />
               <span>{isFa ? 'کلاس آنلاین، وبینار و فروش بلیط' : 'Live Learning & Webinar Ticketing'}</span>
             </div>
-            <h1 className="text-4xl sm:text-5xl font-bold leading-[1.2] text-balance tracking-tight">
+            <h1 className="text-[clamp(1.9rem,4vw,3.15rem)] font-bold leading-[1.2] text-balance tracking-tight">
               {isFa ? 'کلاس و وبینار آنلاین در چند ثانیه' : 'Launch live classes and webinars in seconds'}
             </h1>
             <p className="text-base sm:text-lg text-[var(--fv-muted)] leading-relaxed max-w-xl">
@@ -1505,15 +1505,15 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
                 ? 'با یک کلیک اتاق بسازید، لینک بدهید، روی تخته سفید بنویسید و گزارش حضور بگیرید.'
                 : 'Create an instant room, share the link, teach on a live whiteboard, and export verified attendance.'}
             </p>
-            <div className="flex flex-wrap items-center gap-4 pt-2">
+            <div className="flex flex-wrap items-center gap-3 sm:gap-4 pt-2">
               <motion.button
                 type="button"
                 whileHover={{ scale: 1.03 }}
                 whileTap={{ scale: 0.97 }}
                 onClick={startAction}
-                className="h-12 px-7 rounded-[14px] vd-btn-primary font-semibold inline-flex items-center gap-2 cursor-pointer"
+                className="h-12 px-6 sm:px-7 rounded-[14px] vd-btn-primary font-semibold inline-flex items-center gap-2 cursor-pointer"
               >
-                <span>{firebaseUser ? t.startSession : t.startFree}</span>
+                <span>{firebaseUser && !isGuest ? t.startSession : t.startFree}</span>
                 <DirArrow className="w-4 h-4" />
               </motion.button>
               <motion.button
@@ -1558,7 +1558,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
       </section>
 
       {/* Core Capabilities Asymmetric Bento Grid */}
-      <section className="max-w-6xl mx-auto px-4 sm:px-6 space-y-8">
+      <section className="fv-page-container px-4 sm:px-6 space-y-8">
         <motion.div
           initial={{ opacity: 0, y: 16 }}
           whileInView={{ opacity: 1, y: 0 }}
@@ -1581,7 +1581,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
             viewport={{ once: true, amount: 0.2 }}
             variants={cardReveal}
             whileHover={{ y: -5 }}
-            className="md:col-span-2 fv-glass rounded-[26px] p-7 space-y-3"
+            className="md:col-span-2 fv-glass rounded-[26px] p-6 sm:p-7 space-y-3"
           >
             <div className="flex items-center gap-3 text-[#935073] dark:text-[#F6DBC0]">
               <PenTool className="w-5 h-5" />
@@ -1604,7 +1604,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
             viewport={{ once: true, amount: 0.2 }}
             variants={cardReveal}
             whileHover={{ y: -5 }}
-            className="fv-solid-panel rounded-[26px] p-7 space-y-3"
+            className="fv-solid-panel rounded-[26px] p-6 sm:p-7 space-y-3"
           >
             <div className="flex items-center gap-3 text-[#502D55] dark:text-[#F6DBC0]">
               <Mic className="w-5 h-5" />
@@ -1625,7 +1625,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
             viewport={{ once: true, amount: 0.2 }}
             variants={cardReveal}
             whileHover={{ y: -5 }}
-            className="fv-solid-panel rounded-[26px] p-7 space-y-3"
+            className="fv-solid-panel rounded-[26px] p-6 sm:p-7 space-y-3"
           >
             <div className="flex items-center gap-3 text-[#502D55] dark:text-[#F6DBC0]">
               <ShieldCheck className="w-5 h-5" />
@@ -1646,7 +1646,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
             viewport={{ once: true, amount: 0.2 }}
             variants={cardReveal}
             whileHover={{ y: -5 }}
-            className="md:col-span-2 fv-glass-blue rounded-[26px] p-7 space-y-3"
+            className="md:col-span-2 fv-glass-blue rounded-[26px] p-6 sm:p-7 space-y-3"
           >
             <div className="flex items-center gap-3 text-[#935073] dark:text-[#F6DBC0]">
               <Users className="w-5 h-5" />
@@ -1665,12 +1665,12 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
       </section>
 
       {/* Conversion Strip */}
-      <section className="max-w-6xl mx-auto px-4 sm:px-6">
+      <section className="fv-page-container px-4 sm:px-6">
         <motion.div
           initial={{ opacity: 0, y: 20 }}
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true, amount: 0.3 }}
-          className="fv-glass rounded-[28px] p-8 sm:p-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-6"
+          className="fv-glass rounded-[28px] p-6 sm:p-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-6"
         >
           <div className="space-y-2 max-w-xl">
             <h2 className="text-2xl font-bold">
@@ -1691,7 +1691,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
               className="h-12 px-6 rounded-[14px] vd-btn-primary font-semibold inline-flex items-center gap-2 cursor-pointer"
             >
               <Video className="w-4 h-4" />
-              <span>{firebaseUser ? t.dashboard : t.startFree}</span>
+              <span>{firebaseUser && !isGuest ? t.dashboard : t.startFree}</span>
             </motion.button>
             <button
               type="button"

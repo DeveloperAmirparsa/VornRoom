@@ -80,6 +80,32 @@ export function getOnlineMediaStates(sessionId: string) {
   return map;
 }
 
+export function getOnlineRoomStats(): {
+  activeRooms: number;
+  totalConnections: number;
+  bySession: Record<string, number>;
+} {
+  const bySession: Record<string, number> = {};
+  let totalConnections = 0;
+  for (const [sessionId, peers] of roomClients.entries()) {
+    let openCount = 0;
+    for (const client of peers.values()) {
+      if (client.ws.readyState === WebSocket.OPEN) {
+        openCount += 1;
+      }
+    }
+    if (openCount > 0) {
+      bySession[sessionId] = openCount;
+      totalConnections += openCount;
+    }
+  }
+  return {
+    activeRooms: Object.keys(bySession).length,
+    totalConnections,
+    bySession,
+  };
+}
+
 export function attachWebSocketGateway(server: HttpServer) {
   const wss = new WebSocketServer({
     server,
