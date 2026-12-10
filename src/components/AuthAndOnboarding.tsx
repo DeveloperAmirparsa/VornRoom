@@ -238,20 +238,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, defaultTab 
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.2 }}
-          className="fixed inset-0 z-50 bg-[#160A1A]/65 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto"
+          className="fixed inset-0 z-50 bg-[var(--color-scrim)] flex items-center justify-center p-4 overflow-y-auto"
         >
           <motion.div
-            initial={{ opacity: 0, scale: 0.95, y: 16 }}
+            initial={{ opacity: 0, scale: 0.98, y: 12 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.95, y: 12 }}
-            transition={{ type: 'spring', stiffness: 380, damping: 30 }}
-            className="fv-glass w-full max-w-md rounded-[28px] p-6 sm:p-7 pb-safe space-y-5 relative my-auto max-h-[92dvh] overflow-y-auto fv-palette-scroll"
+            exit={{ opacity: 0, scale: 0.98, y: 8 }}
+            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+            className="w-full max-w-md border border-[var(--color-rule-strong)] bg-[var(--color-canvas)] rounded-[var(--radius-plate)] p-6 sm:p-7 pb-safe space-y-5 relative my-auto max-h-[92dvh] overflow-y-auto fv-palette-scroll"
           >
             <button
               type="button"
               onClick={onClose}
               aria-label="Close"
-              className="absolute top-4 end-4 h-9 w-9 rounded-[11px] inline-flex items-center justify-center hover:bg-[#502D55]/12 dark:hover:bg-[#F6DBC0]/15 cursor-pointer"
+              className="absolute top-4 end-4 h-9 w-9 rounded-[var(--radius-panel)] border border-[var(--color-rule)] inline-flex items-center justify-center hover:border-[var(--color-rule-strong)] cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -266,7 +266,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, defaultTab 
                   VornRoom
                 </span>
               </div>
-              <p className="text-xs text-[var(--fv-muted)]">
+              <p className="text-xs text-[var(--color-muted)]">
                 {isFa
                   ? 'ورود و ثبت‌نام مستقل با نام کاربری و رمز عبور یا ورود موقت مهمان.'
                   : 'Sign in with your username and password, create an account, or enter as a guest.'}
@@ -274,7 +274,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, defaultTab 
             </div>
 
             {/* 3-Tab Switcher */}
-            <div className="grid grid-cols-3 gap-1.5 p-1 rounded-[14px] fv-solid-panel">
+            <div className="grid grid-cols-3 gap-1.5 p-1 rounded-[var(--radius-panel)] border border-[var(--color-rule)]">
               <button
                 type="button"
                 onClick={() => {
@@ -284,8 +284,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, defaultTab 
                 }}
                 className={`h-9 rounded-[10px] text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
                   tab === 'login' || tab === 'recovery'
-                    ? 'bg-[#502D55] dark:bg-[#935073] text-[#F8F4E9]'
-                    : 'text-[var(--fv-muted)] hover:text-[var(--fv-ink)]'
+                    ? 'bg-[var(--color-accent-soft)] text-[var(--color-ink)]'
+                    : 'text-[var(--color-muted)] hover:text-[var(--color-ink)]'
                 }`}
               >
                 <LogIn className="w-3.5 h-3.5" />
@@ -301,8 +301,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, defaultTab 
                   }}
                   className={`h-9 rounded-[10px] text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
                     tab === 'register'
-                      ? 'bg-[#502D55] dark:bg-[#935073] text-[#F8F4E9]'
-                      : 'text-[var(--fv-muted)] hover:text-[var(--fv-ink)]'
+                      ? 'bg-[var(--color-accent-soft)] text-[var(--color-ink)]'
+                      : 'text-[var(--color-muted)] hover:text-[var(--color-ink)]'
                   }`}
                 >
                   <UserPlus className="w-3.5 h-3.5" />
@@ -319,8 +319,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, defaultTab 
                   }}
                   className={`h-9 rounded-[10px] text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
                     tab === 'guest'
-                      ? 'bg-[#502D55] dark:bg-[#935073] text-[#F8F4E9]'
-                      : 'text-[var(--fv-muted)] hover:text-[var(--fv-ink)]'
+                      ? 'bg-[var(--color-accent-soft)] text-[var(--color-ink)]'
+                      : 'text-[var(--color-muted)] hover:text-[var(--color-ink)]'
                   }`}
                 >
                   <UserCheck className="w-3.5 h-3.5" />
@@ -375,7 +375,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, defaultTab 
                     <button
                       type="button"
                       onClick={() => setShowPw((v) => !v)}
-                      className="absolute end-2.5 top-1/2 -translate-y-1/2 text-[var(--fv-muted)] cursor-pointer"
+                      className="absolute end-2.5 top-1/2 -translate-y-1/2 text-[var(--color-muted)] cursor-pointer"
                       aria-label="Toggle password visibility"
                     >
                       {showPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -402,7 +402,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, defaultTab 
                 )}
 
                 <div className="flex items-center justify-between text-xs">
-                  <label className="inline-flex items-center gap-2 cursor-pointer text-[var(--fv-muted)]">
+                  <label className="inline-flex items-center gap-2 cursor-pointer text-[var(--color-muted)]">
                     <input
                       type="checkbox"
                       checked={rememberMe}
@@ -511,7 +511,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, defaultTab 
                         />
                       ))}
                     </div>
-                    <div className="text-[11px] text-[var(--fv-muted)] flex flex-wrap gap-2">
+                    <div className="text-[11px] text-[var(--color-muted)] flex flex-wrap gap-2">
                       <span>{strength.hasMinLen ? '✓' : '○'} {isFa ? `حداقل ${minPwLen} کاراکتر` : `Min ${minPwLen} chars`}</span>
                       <span>{strength.hasLetter ? '✓' : '○'} {isFa ? 'حروف انگلیسی' : 'Letters'}</span>
                       <span>{strength.hasDigit ? '✓' : '○'} {isFa ? 'عدد' : 'Digit'}</span>
@@ -597,7 +597,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, defaultTab 
             {/* GUEST TAB */}
             {tab === 'guest' && allowGuest && (
               <form onSubmit={handleGuestSubmit} className="space-y-3.5">
-                <div className="rounded-[14px] p-3 fv-glass-blue text-xs text-[var(--fv-muted)] leading-relaxed">
+                <div className="rounded-[14px] p-3 fv-glass-blue text-xs text-[var(--color-muted)] leading-relaxed">
                   {isFa
                     ? 'نشست مهمان موقت (۴ ساعته) بدون نیاز به ثبت‌نام دائمی ایجاد می‌شود. مهمان‌ها امکان ساخت سازمان، مدیریت کلاس‌ها یا دسترسی به پنل مدیریت را ندارند.'
                     : 'Guest mode creates a temporary 4-hour visitor session without signup. Guests cannot create workspaces, manage billing, or access admin tools.'}
@@ -638,7 +638,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, defaultTab 
             {/* RECOVERY TOKEN TAB */}
             {tab === 'recovery' && (
               <form onSubmit={handleRecoverySubmit} className="space-y-3">
-                <div className="text-xs text-[var(--fv-muted)]">
+                <div className="text-xs text-[var(--color-muted)]">
                   {isFa
                     ? 'توکن بازیابی صادرشده توسط مدیر پلتفرم را وارد کرده و رمز عبور جدید تعیین کنید.'
                     : 'Enter the one-time recovery token issued by an administrator and set a new password.'}
@@ -742,7 +742,7 @@ export const SuperAdminBootstrapCard: React.FC<{ onCompleted?: () => void }> = (
           <h1 className="text-xl font-bold">
             {isFa ? 'راه‌اندازی اولیه مدیر ارشد پلتفرم' : 'First-Time Super Admin Provisioning'}
           </h1>
-          <p className="text-xs text-[var(--fv-muted)]">
+          <p className="text-xs text-[var(--color-muted)]">
             {isFa
               ? 'این فرم فقط یک بار برای ایجاد نخستین SUPER_ADMIN فعال است و بلافاصله قفل می‌شود.'
               : 'One-time setup for the initial SUPER_ADMIN account. Permanently locks after creation.'}
@@ -828,7 +828,7 @@ export const SuperAdminBootstrapCard: React.FC<{ onCompleted?: () => void }> = (
         </div>
 
         <div className="space-y-1">
-          <label className="text-xs font-medium text-[var(--fv-muted)]">
+          <label className="text-xs font-medium text-[var(--color-muted)]">
             {isFa ? 'کد امنیتی BOOTSTRAP_SETUP_SECRET (فقط در صورت تنظیم در سرور)' : 'Setup Secret (if configured on server)'}
           </label>
           <input
@@ -919,13 +919,13 @@ export const WorkspaceOnboarding: React.FC = () => {
           <button
             type="button"
             onClick={signOut}
-            className="text-xs text-[var(--fv-muted)] hover:text-[var(--fv-accent)] cursor-pointer"
+            className="text-xs text-[var(--color-muted)] hover:text-[var(--fv-accent)] cursor-pointer"
           >
             {isFa ? 'خروج' : 'Sign out'}
           </button>
         </div>
 
-        <p className="text-sm text-[var(--fv-muted)]">
+        <p className="text-sm text-[var(--color-muted)]">
           {isFa
             ? 'کلاس‌ها، اعضا و فایل‌های هر فضا کاملاً جدا هستند.'
             : 'Members, sessions, attendance, and files stay isolated per workspace.'}
@@ -946,7 +946,7 @@ export const WorkspaceOnboarding: React.FC = () => {
             >
               <Building2 className="w-5 h-5 text-[#935073] dark:text-[#F6DBC0]" />
               <div className="font-semibold text-sm">{isFa ? 'آموزشگاه / تیم' : 'Training Institute'}</div>
-              <div className="text-xs text-[var(--fv-muted)]">
+              <div className="text-xs text-[var(--color-muted)]">
                 {isFa ? 'چند مدرس و مدیریت اعضا' : 'Multi-instructor & custom RBAC'}
               </div>
             </motion.button>
@@ -964,7 +964,7 @@ export const WorkspaceOnboarding: React.FC = () => {
             >
               <User className="w-5 h-5 text-[#502D55] dark:text-[#F6DBC0]" />
               <div className="font-semibold text-sm">{isFa ? 'مدرس مستقل' : 'Personal Educator'}</div>
-              <div className="text-xs text-[var(--fv-muted)]">
+              <div className="text-xs text-[var(--color-muted)]">
                 {isFa ? 'شروع سریع کلاس فردی' : 'Fast-start solo classes'}
               </div>
             </motion.button>

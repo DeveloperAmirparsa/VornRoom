@@ -4,7 +4,7 @@
  */
 
 import React, { Suspense, lazy, useEffect, useState } from 'react';
-import { MotionConfig, motion } from 'motion/react';
+import { MotionConfig } from 'motion/react';
 import { AppProvider, useApp } from './context/AppContext.tsx';
 import { AuthModal, WorkspaceOnboarding } from './components/AuthAndOnboarding.tsx';
 import { NotFoundPage } from './components/NotFoundPage.tsx';
@@ -35,12 +35,12 @@ const RouteFallback: React.FC = () => {
   const { locale } = useApp();
   return (
     <div
-      className="min-h-[100dvh] bg-[var(--fv-canvas)] text-[var(--fv-muted)] flex items-center justify-center p-6"
+      className="min-h-[100dvh] bg-[var(--color-canvas)] text-[var(--color-muted)] flex items-center justify-center p-6"
       role="status"
       aria-live="polite"
     >
       <div className="flex items-center gap-3 text-sm">
-        <span className="w-2.5 h-2.5 rounded-full bg-[#935073] animate-pulse" aria-hidden="true" />
+        <span className="w-2.5 h-2.5 rounded-full bg-[var(--color-accent)] animate-pulse" aria-hidden="true" />
         <span>{locale === 'fa' ? 'در حال بارگذاری...' : 'Loading...'}</span>
       </div>
     </div>
@@ -94,14 +94,14 @@ const AppRouter: React.FC = () => {
   if (pathname === '/dashboard' || pathname.startsWith('/dashboard/')) {
     if (authLoading) {
       return (
-        <div className="min-h-[100dvh] bg-[var(--fv-canvas)] flex items-center justify-center p-6 relative overflow-hidden">
-          <div className="pointer-events-none fixed inset-0 -z-10 overflow-hidden">
-            <div className="vd-orb-a absolute -top-24 start-1/4 w-96 h-96 rounded-full bg-[#935073]/25 blur-[110px]" />
-            <div className="vd-orb-b absolute -bottom-24 end-1/4 w-96 h-96 rounded-full bg-[#F6DBC0]/35 dark:bg-[#502D55]/40 blur-[120px]" />
-          </div>
-          <div className="fv-glass rounded-[24px] px-8 py-6 text-sm text-[var(--fv-muted)] flex items-center gap-3">
-            <span className="w-2.5 h-2.5 rounded-full bg-[#935073]" />
-            <span>{isFa ? 'در حال آماده‌سازی پنل...' : 'Loading workspace...'}</span>
+        <div
+          className="min-h-[100dvh] bg-[var(--color-canvas)] text-[var(--color-muted)] flex items-center justify-center p-6"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="flex items-center gap-3 text-sm">
+            <span className="w-2 h-2 rounded-full bg-[var(--color-accent)] animate-pulse" aria-hidden="true" />
+            <span>{isFa ? 'در حال آماده‌سازی داشبورد…' : 'Preparing your dashboard…'}</span>
           </div>
         </div>
       );
@@ -110,56 +110,42 @@ const AppRouter: React.FC = () => {
     if (!firebaseUser || isGuest) {
       return (
         <PublicLayout onOpenAuth={openAuth}>
-          <div className="max-w-lg mx-auto px-4 py-20 text-center">
-            <motion.div
-              initial={{ opacity: 0, y: 18 }}
-              animate={{ opacity: 1, y: 0 }}
-              className="fv-glass rounded-[28px] p-8 space-y-5"
-            >
-              <h1 className="text-2xl font-bold">
+          <div className="hl-page py-16 sm:py-20">
+            <div className="max-w-[38rem]">
+              <p className="hl-meta">{isFa ? 'داشبورد' : 'Dashboard'}</p>
+              <hr className="hl-rule-strong mt-3" />
+              <h1 className="hl-headline mt-5">
                 {isGuest
                   ? isFa
-                    ? 'حساب مهمان امکان ورود به داشبورد را ندارد'
-                    : 'Dashboard requires a permanent account'
+                    ? 'حساب مهمان به داشبورد راه ندارد'
+                    : 'A guest session cannot open the dashboard'
                   : isFa
                     ? 'برای دیدن داشبورد وارد شوید'
-                    : 'Sign in to access your dashboard'}
+                    : 'Sign in to open your dashboard'}
               </h1>
-              <p className="text-sm text-[var(--fv-muted)]">
+              <p className="hl-body mt-3">
                 {isGuest
                   ? isFa
-                    ? 'نشست مهمان فقط برای شرکت در جلسات و مرور صفحات عمومی است. برای ساخت سازمان یا کلاس، ثبت‌نام کنید یا وارد شوید.'
-                    : 'Guest sessions are temporary and restricted from workspace creation, billing, and organization management.'
+                    ? 'نشست مهمان موقت است و اجازه ساخت سازمان، صورت‌حساب و مدیریت اعضا را ندارد.'
+                    : 'Guest sessions are temporary and cannot create workspaces, bill, or manage members.'
                   : isFa
-                    ? 'با حساب خود وارد شوید تا کلاس‌ها و سازمان خود را مدیریت کنید.'
-                    : 'Sign in with your account to manage your classrooms and workspace.'}
+                    ? 'با حساب خود وارد شوید تا کلاس‌ها، اعضا و گزارش‌های آموزشگاه را ببینید.'
+                    : 'Sign in with your own account to reach your classes, members and reports.'}
               </p>
-              <div className="flex flex-wrap items-center justify-center gap-3">
-                <button
-                  type="button"
-                  onClick={openAuth}
-                  className="h-11 px-6 rounded-[14px] vd-btn-primary text-sm font-semibold cursor-pointer"
-                >
-                  {isFa ? 'ورود / ثبت‌نام' : 'Sign In / Register'}
+              <div className="mt-7 flex flex-wrap items-center gap-3">
+                <button type="button" onClick={openAuth} className="hl-btn">
+                  {isFa ? 'ورود / ثبت‌نام' : 'Sign in / Register'}
                 </button>
                 {isGuest && (
-                  <button
-                    type="button"
-                    onClick={() => void signOut()}
-                    className="h-11 px-5 rounded-[14px] fv-solid-panel text-sm cursor-pointer"
-                  >
-                    {isFa ? 'خروج از حالت مهمان' : 'Exit Guest'}
+                  <button type="button" onClick={() => void signOut()} className="hl-btn-quiet">
+                    {isFa ? 'خروج از مهمان' : 'Exit guest'}
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => navigate('/')}
-                  className="h-11 px-5 rounded-[14px] fv-glass-blue text-sm cursor-pointer"
-                >
+                <button type="button" onClick={() => navigate('/')} className="hl-btn-quiet">
                   {isFa ? 'صفحه اصلی' : 'Home'}
                 </button>
               </div>
-            </motion.div>
+            </div>
           </div>
           <AuthModal open={authModalOpen} onClose={() => setAuthModalOpen(false)} />
         </PublicLayout>

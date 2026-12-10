@@ -216,8 +216,18 @@ Defined in `.env.example` (never hardcode secrets or expose keys to browser):
 
 ---
 
-## 12. Violet Dusk Design System (`src/index.css`)
+## 12. Design System (`src/index.css`)
 
+### 12a. Public site — Hallmark editorial layer ("Ivory Ledger")
+- **Locked tokens:** every public-site colour, face and rhythm resolves through the `--color-*`, `--font-*`, `--step-*`, `--radius-*`, `--gutter` and `--measure` variables declared in the `@layer base` token block. A public component must never hardcode a hex/oklch value; a missing value is lifted into the token block as a new named variable first.
+- **Genre / theme:** editorial. Display type is `Cormorant Garamond` for Latin, while Persian display runs in `Vazirmatn` 700 (Cormorant has no Arabic glyphs). Body is `Vazirmatn` (fa) / `Plus Jakarta Sans` (ltr); tabular meta and numerals use `JetBrains Mono`.
+- **Macrostructure is per-route on purpose:** `/` masthead + numbered ledger + full-bleed plate; `/classes` sticky step rail with an essay column; `/webinars` ticket desk (sticky sidebar + hairline catalog rows); `/pricing` rate-card matrix (a real `<table>` at `≥md`, stacked `<dl>` blocks below); `/help` index column + entry list with live helpfulness counts from `GET /api/public/help-stats`; `/about` letter column + fact stack + plain form. Do not collapse these back into one hero → 3-card → CTA template.
+- **Hard rules for this layer:** `html`/`body` use `overflow-x: clip` (never `hidden`, which breaks the sticky header); image tracks use `minmax(0, 1fr)`; display headings carry `overflow-wrap: anywhere; min-width: 0`; no two-line clickable text on mobile; section tags/eyebrows max 1–2 per page and sit above the heading in the same column; no invented metrics, testimonials or logo walls — only facts this codebase can back.
+- **Primitives:** `.hl-page` (container + gutter) · `.hl-display` `.hl-headline` `.hl-title` `.hl-lead` `.hl-body` `.hl-meta` `.hl-num` (type) · `.hl-rule` `.hl-rule-strong` `.hl-double-rule` `.hl-row` (rules) · `.hl-btn` `.hl-btn-quiet` `.hl-tab` `.hl-field` `.hl-field-search` (controls) · `.hl-plate` (photographs) · `.hl-panel` `.hl-note` `.hl-link`.
+- **Checkout sheet (`/webinars`):** opens from the catalog row or a `?event=<sessionId>` deep link; Escape and the close button both clear the sheet, and the deep link is stripped on close so a refresh does not reopen it.
+
+### 12b. In-app screens — Violet Dusk glass (`--fv-*`, `.fv-glass`, `.vd-btn-primary`)
+- Still the system for `OrganizerDashboard`, `LiveRoom`, `WhiteboardCanvas`, `PaletteScrollMenu` and the Super Admin console.
 - **Core Palette:**
   - Deep Plum: `#502D55`
   - Violet Dusk Rose: `#935073`

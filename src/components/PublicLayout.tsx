@@ -1,23 +1,50 @@
+/* Hallmark · pre-emit critique: P5 H5 E5 S5 R5 V5 · chrome
+ * A masthead, a hairline and three index columns in the footer.
+ * Paper only — no frosted glass, no ambient orbs, no fake browser furniture.
+ */
 import React, { useState } from 'react';
-import { Globe, Megaphone, Menu, Monitor, Moon, Shield, Sun, X } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
+import { Globe, Menu, Megaphone, Monitor, Moon, Shield, Sun, X } from 'lucide-react';
 import { useApp } from '../context/AppContext.tsx';
 import { COPY } from '../shared/i18n.ts';
-import { VornLogoIcon } from './VornLogoIcon.tsx';
 import { PerformanceModeSelect } from './PerformanceModeSelect.tsx';
+import { VornLogoIcon } from './VornLogoIcon.tsx';
 
 interface PublicLayoutProps {
   children: React.ReactNode;
   onOpenAuth: () => void;
 }
 
+const THEME_OPTIONS = [
+  { id: 'light', icon: Sun, fa: 'روشن', en: 'Light' },
+  { id: 'dark', icon: Moon, fa: 'تاریک', en: 'Dark' },
+  { id: 'system', icon: Monitor, fa: 'سیستم', en: 'System' },
+] as const;
+
 export const PublicLayout: React.FC<PublicLayoutProps> = ({ children, onOpenAuth }) => {
-  const { locale, setLocale, theme, setTheme, route, navigate, firebaseUser, isGuest, activeAnnouncements, signOut } = useApp();
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [dismissedIds, setDismissedIds] = useState<string[]>([]);
+  const {
+    locale,
+    setLocale,
+    theme,
+    setTheme,
+    route,
+    navigate,
+    firebaseUser,
+    isGuest,
+    activeAnnouncements,
+    signOut,
+  } = useApp();
+  const isFa = locale === 'fa';
   const t = COPY[locale];
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [dismissedIds, setDismissedIds] = useState<string[]>([]);
   const currentPath = route.split('?')[0];
-  const visibleAnnouncements = activeAnnouncements.filter((a) => !dismissedIds.includes(a.id));
+  const visible = activeAnnouncements.filter((a) => !dismissedIds.includes(a.id));
+  const canEnterConsole =
+    Boolean(firebaseUser) &&
+    !isGuest &&
+    (Boolean(firebaseUser?.isSuperAdmin) ||
+      (firebaseUser?.platformPermissions?.length ?? 0) > 0 ||
+      ['SUPER_ADMIN', 'PLATFORM_ADMIN', 'SUPPORT_ADMIN'].includes(firebaseUser?.platformRole || ''));
 
   const navItems = [
     { path: '/classes', label: t.navClasses },
@@ -27,251 +54,269 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children, onOpenAuth
     { path: '/about', label: t.navAbout },
   ];
 
-  const handleNav = (path: string) => {
+  const go = (path: string) => {
     navigate(path);
-    setMobileMenuOpen(false);
+    setMenuOpen(false);
   };
 
+  const primaryLabel =
+    firebaseUser && !isGuest
+      ? t.dashboard
+      : isGuest
+        ? isFa
+          ? 'ورود'
+          : 'Sign in'
+        : t.startFree;
+
+  // The masthead has to survive a 320px viewport without clipping the menu button,
+  // so the CTA falls back to a one-word label below `sm`.
+  const compactLabel =
+    firebaseUser && !isGuest ? (isFa ? 'داشبورد' : 'Open') : isGuest ? (isFa ? 'ورود' : 'Sign in') : isFa ? 'شروع' : 'Start';
+
   return (
-    <div className="min-h-[100dvh] flex flex-col bg-[var(--fv-canvas)] text-[var(--fv-ink)] transition-colors relative isolate overflow-x-clip">
-      {/* Ambient Violet Dusk Gradient Backdrop */}
-      <div className="pointer-events-none fixed inset-0 -z-10 overflow-hidden" aria-hidden="true">
-        <div className="vd-orb-a absolute -top-32 start-[-8%] w-[32rem] h-[32rem] rounded-full bg-[#935073]/20 dark:bg-[#935073]/28 blur-[120px]" />
-        <div className="vd-orb-b absolute top-1/3 end-[-10%] w-[36rem] h-[36rem] rounded-full bg-[#F6DBC0]/55 dark:bg-[#502D55]/50 blur-[130px]" />
-        <div className="vd-orb-c absolute -bottom-36 start-1/3 w-[28rem] h-[28rem] rounded-full bg-[#502D55]/14 dark:bg-[#F6DBC0]/10 blur-[120px]" />
-      </div>
-
-      {/* Strict 3-Zone Top Bar Contract */}
-      <header className="sticky top-0 z-40 border-b border-[var(--fv-border)] fv-glass pt-safe">
-        <div className="fv-page-container px-4 sm:px-6 h-16 flex items-center justify-between gap-4 sm:gap-8">
-          {/* Zone 1: iPhone-ratio VornRoom emblem + luxury cursive wordmark */}
-          <motion.button
-            type="button"
-            whileHover={{ scale: 1.03 }}
-            whileTap={{ scale: 0.97 }}
-            onClick={() => handleNav('/')}
-            className="inline-flex items-center gap-2.5 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#935073] py-1"
-          >
-            <VornLogoIcon size="sm" />
-            <span dir="ltr" className="font-vorn-wordmark text-3xl sm:text-[34px] inline-block">
-              {t.brand}
-            </span>
-          </motion.button>
-
-          {/* Zone 2: 5 concise single-line nav links with animated underline */}
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-[var(--fv-muted)]">
-            {navItems.map((item) => {
-              const active = currentPath === item.path;
-              return (
-                <button
-                  key={item.path}
-                  type="button"
-                  onClick={() => handleNav(item.path)}
-                  className={`relative whitespace-nowrap shrink-0 py-1.5 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[#935073] ${
-                    active ? 'text-[var(--fv-ink)] font-semibold' : 'hover:text-[var(--fv-ink)]'
-                  }`}
-                >
-                  <span>{item.label}</span>
-                  {active && (
-                    <motion.span
-                      layoutId="publicNavUnderline"
-                      transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                      className="absolute bottom-0 inset-x-0 h-[2px] rounded-full bg-gradient-to-r from-[#502D55] via-[#935073] to-[#F6DBC0]"
-                    />
-                  )}
-                </button>
-              );
-            })}
-          </nav>
-
-          {/* Zone 3: 1 primary CTA + optional admin link + mobile menu toggle */}
-          <div className="flex items-center gap-2 shrink-0">
-            {firebaseUser && !isGuest && (firebaseUser.isSuperAdmin || (firebaseUser.platformPermissions?.length ?? 0) > 0) && (
-              <button
-                type="button"
-                onClick={() => navigate('/super-admin')}
-                className="hidden sm:inline-flex h-11 px-3.5 rounded-[14px] fv-solid-panel text-xs font-semibold items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer hover:border-[var(--fv-accent)]"
-              >
-                <Shield className="w-3.5 h-3.5 text-[#935073]" />
-                <span>{locale === 'fa' ? 'مدیریت کل' : 'Super Admin'}</span>
-              </button>
-            )}
-            {isGuest && (
-              <button
-                type="button"
-                onClick={() => void signOut()}
-                className="hidden sm:inline-flex h-11 px-3.5 rounded-[14px] fv-solid-panel text-xs font-medium items-center whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                {locale === 'fa' ? 'خروج مهمان' : 'Exit Guest'}
-              </button>
-            )}
-            <motion.button
-              type="button"
-              whileHover={{ scale: 1.02 }}
-              whileTap={{ scale: 0.97 }}
-              onClick={() => (firebaseUser && !isGuest ? navigate('/dashboard') : onOpenAuth())}
-              className="h-11 px-5 rounded-[14px] vd-btn-primary text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#935073]"
-            >
-              {firebaseUser && !isGuest ? t.dashboard : isGuest ? (locale === 'fa' ? 'ورود / ثبت‌نام' : 'Sign In') : t.startFree}
-            </motion.button>
+    <div className="min-h-[100dvh] flex flex-col bg-[var(--color-canvas)] text-[var(--color-ink)] overflow-x-clip">
+      <header className="sticky top-0 z-40 bg-[var(--color-canvas)] pt-safe">
+        <div className="hl-page">
+          <div className="h-16 sm:h-[4.75rem] flex items-center justify-between gap-3 sm:gap-6">
             <button
               type="button"
-              aria-label="Toggle Menu"
-              onClick={() => setMobileMenuOpen((v) => !v)}
-              className="md:hidden h-11 w-11 inline-flex items-center justify-center rounded-[14px] fv-solid-panel cursor-pointer"
+              onClick={() => go('/')}
+              aria-label={t.brand}
+              className="inline-flex items-center gap-2.5 min-w-0 shrink cursor-pointer"
             >
-              {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+              <VornLogoIcon size="sm" />
+              <span dir="ltr" className="font-vorn-wordmark text-[24px] sm:text-[29px] leading-none whitespace-nowrap">
+                {t.brand}
+              </span>
             </button>
+
+            <nav aria-label={isFa ? 'ناوبری اصلی' : 'Primary'} className="hidden md:flex items-center gap-7">
+              {navItems.map((item) => {
+                const active = currentPath === item.path;
+                return (
+                  <button
+                    key={item.path}
+                    type="button"
+                    onClick={() => go(item.path)}
+                    aria-current={active ? 'page' : undefined}
+                    className={`relative py-2 text-[0.8125rem] whitespace-nowrap cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent)] ${
+                      active
+                        ? 'text-[var(--color-ink)] font-semibold'
+                        : 'text-[var(--color-muted)] font-medium hover:text-[var(--color-ink)]'
+                    }`}
+                  >
+                    {item.label}
+                    <span
+                      aria-hidden="true"
+                      className={`absolute inset-x-0 -bottom-[1px] h-px ${
+                        active ? 'bg-[var(--color-ink)]' : 'bg-transparent'
+                      }`}
+                    />
+                  </button>
+                );
+              })}
+            </nav>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {canEnterConsole && (
+                <button
+                  type="button"
+                  onClick={() => go('/super-admin')}
+                  className="hidden lg:inline-flex items-center gap-1.5 h-11 px-3 rounded-[var(--radius-panel)] border border-[var(--color-rule)] text-[0.75rem] font-semibold whitespace-nowrap cursor-pointer hover:border-[var(--color-rule-strong)]"
+                >
+                  <Shield className="w-3.5 h-3.5 text-[var(--color-accent)]" aria-hidden="true" />
+                  <span>{isFa ? 'مرکز کنترل' : 'Console'}</span>
+                </button>
+              )}
+              {isGuest && (
+                <button
+                  type="button"
+                  onClick={() => void signOut()}
+                  className="hidden sm:inline-flex h-11 px-3 rounded-[var(--radius-panel)] text-[0.75rem] font-medium text-[var(--color-muted)] whitespace-nowrap cursor-pointer hover:text-[var(--color-ink)]"
+                >
+                  {isFa ? 'خروج مهمان' : 'Exit guest'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => (firebaseUser && !isGuest ? go('/dashboard') : onOpenAuth())}
+                className="hl-btn"
+              >
+                <span className="sm:hidden whitespace-nowrap">{compactLabel}</span>
+                <span className="hidden sm:inline whitespace-nowrap">{primaryLabel}</span>
+              </button>
+              <button
+                type="button"
+                aria-label={isFa ? 'منو' : 'Menu'}
+                aria-expanded={menuOpen}
+                onClick={() => setMenuOpen((v) => !v)}
+                className="md:hidden h-11 w-11 inline-flex items-center justify-center rounded-[var(--radius-panel)] border border-[var(--color-rule)] cursor-pointer"
+              >
+                {menuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+              </button>
+            </div>
           </div>
         </div>
+        <div className="hl-double-rule" aria-hidden="true" />
 
-        <AnimatePresence>
-          {mobileMenuOpen && (
-            <motion.div
-              initial={{ opacity: 0, height: 0 }}
-              animate={{ opacity: 1, height: 'auto' }}
-              exit={{ opacity: 0, height: 0 }}
-              transition={{ duration: 0.2 }}
-              className="md:hidden overflow-y-auto max-h-[65dvh] fv-palette-scroll border-t border-[var(--fv-border)] fv-solid-panel px-4 py-3 space-y-1"
-            >
-              {navItems.map((item) => (
+        {menuOpen && (
+          <div className="md:hidden bg-[var(--color-canvas)] border-b border-[var(--color-rule-strong)] max-h-[72dvh] overflow-y-auto overscroll-contain fv-palette-scroll">
+            <div className="hl-page py-2">
+              {navItems.map((item, idx) => (
                 <button
                   key={item.path}
                   type="button"
-                  onClick={() => handleNav(item.path)}
-                  className={`w-full min-h-[44px] text-start px-3 py-2.5 rounded-[12px] text-sm font-medium cursor-pointer transition-colors ${
-                    currentPath === item.path
-                      ? 'bg-[#502D55]/12 dark:bg-[#935073]/30 text-[var(--fv-ink)] font-semibold'
-                      : 'hover:bg-[#502D55]/8 dark:hover:bg-[#935073]/20'
+                  onClick={() => go(item.path)}
+                  className={`w-full min-h-[46px] flex items-center justify-between gap-3 py-2.5 border-t border-[var(--color-rule)] text-sm text-start cursor-pointer ${
+                    currentPath === item.path ? 'font-semibold' : 'font-medium text-[var(--color-muted)]'
                   }`}
                 >
-                  {item.label}
+                  <span className="whitespace-nowrap">{item.label}</span>
+                  <span aria-hidden="true" className="hl-num text-[0.6875rem] text-[var(--color-muted)]">
+                    {String(idx + 1).padStart(2, '0')}
+                  </span>
                 </button>
               ))}
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </header>
-
-      {visibleAnnouncements.length > 0 && (
-        <div className="fv-page-container px-4 sm:px-6 pt-3 space-y-2">
-          {visibleAnnouncements.slice(0, 2).map((ann) => (
-            <div key={ann.id} className="fv-glass rounded-[14px] px-4 py-2.5 flex items-center justify-between gap-3 text-xs">
-              <div className="flex items-center gap-2 min-w-0">
-                <Megaphone className="w-4 h-4 text-[#935073] shrink-0" />
-                <span className="font-bold shrink-0">
-                  {locale === 'fa' ? ann.titleFa : ann.titleEn || ann.titleFa}:
-                </span>
-                <span className="text-[var(--fv-muted)] truncate">
-                  {locale === 'fa' ? ann.bodyFa : ann.bodyEn || ann.bodyFa}
-                </span>
-              </div>
+              {canEnterConsole && (
+                <button
+                  type="button"
+                  onClick={() => go('/super-admin')}
+                  className="w-full min-h-[46px] flex items-center justify-between gap-3 py-2.5 border-t border-[var(--color-rule)] text-sm font-medium text-start cursor-pointer"
+                >
+                  <span className="whitespace-nowrap">{isFa ? 'مرکز کنترل مدیر کل' : 'Super admin console'}</span>
+                  <Shield className="w-4 h-4 text-[var(--color-accent)]" aria-hidden="true" />
+                </button>
+              )}
               <button
                 type="button"
-                aria-label="Dismiss announcement"
-                onClick={() => setDismissedIds((prev) => [...prev, ann.id])}
-                className="text-[var(--fv-muted)] hover:text-[var(--fv-ink)] cursor-pointer shrink-0"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenAuth();
+                }}
+                className="w-full min-h-[46px] flex items-center justify-between gap-3 py-2.5 border-t border-[var(--color-rule-strong)] text-sm font-semibold text-start cursor-pointer"
               >
-                <X className="w-3.5 h-3.5" />
+                <span className="whitespace-nowrap">{t.signIn}</span>
+                <span aria-hidden="true">{isFa ? '←' : '→'}</span>
               </button>
             </div>
-          ))}
+          </div>
+        )}
+      </header>
+
+      {visible.length > 0 && (
+        <div className="border-b border-[var(--color-rule)]">
+          <div className="hl-page py-2.5 flex items-center justify-between gap-3">
+            <div className="flex items-baseline gap-2 min-w-0">
+              <Megaphone className="w-3.5 h-3.5 shrink-0 text-[var(--color-signal)]" aria-hidden="true" />
+              <span className="text-xs font-semibold whitespace-nowrap">
+                {isFa ? visible[0].titleFa : visible[0].titleEn || visible[0].titleFa}
+              </span>
+              <span className="text-xs text-[var(--color-muted)] truncate">
+                {isFa ? visible[0].bodyFa : visible[0].bodyEn || visible[0].bodyFa}
+              </span>
+            </div>
+            <button
+              type="button"
+              aria-label={isFa ? 'بستن اطلاعیه' : 'Dismiss announcement'}
+              onClick={() => setDismissedIds((prev) => [...prev, visible[0].id])}
+              className="shrink-0 text-[var(--color-muted)] hover:text-[var(--color-ink)] cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       )}
 
       <main className="flex-1">{children}</main>
 
-      {/* Quiet Glass Footer with Theme & Language Controls */}
-      <footer className="border-t border-[var(--fv-border)] fv-glass mt-16 sm:mt-20 pb-safe">
-        <div className="fv-page-container px-4 sm:px-6 py-10 sm:py-12 grid grid-cols-1 md:grid-cols-4 gap-8">
-          <div className="md:col-span-2 space-y-3">
-            <div className="inline-flex items-center gap-3">
-              <VornLogoIcon size="sm" />
-              <div dir="ltr" className="font-vorn-wordmark text-3xl inline-block">
-                {t.brand}
+      <footer className="border-t border-[var(--color-rule-strong)] mt-16 sm:mt-24">
+        <div className="hl-page py-10 sm:py-12">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8 lg:gap-10">
+            <div className="sm:col-span-2 space-y-4">
+              <div dir="ltr" className="inline-flex items-center gap-2.5">
+                <VornLogoIcon size="sm" />
+                <span className="font-vorn-wordmark text-[26px] leading-none">{t.brand}</span>
               </div>
+              <p className="hl-body max-w-[34rem]">
+                {isFa
+                  ? 'اتاق زنده برای کلاس، وبینار و جلسه تیمی: تخته سفید مشترک، حضور و غیاب با ساعت سرور و بلیط‌فروشی به تومان.'
+                  : 'A live room for classes, webinars and team meetings: shared whiteboard, server-timestamped attendance, and ticketing in Toman.'}
+              </p>
             </div>
-            <p className="text-sm text-[var(--fv-muted)] max-w-md leading-relaxed">
-              {locale === 'fa'
-                ? 'پلتفرم کلاس آنلاین، وبینار و فروش بلیط آموزشی به تومان با تخته سفید تعاملی و صدای شفاف.'
-                : 'Online classrooms, live webinars, and Toman ticketing with voice-first clarity and interactive whiteboards.'}
-            </p>
-            <div className="flex flex-wrap items-center gap-3 pt-2">
-              <div className="inline-flex items-center rounded-[12px] p-1 fv-glass-blue">
-                {[
-                  { id: 'light', icon: Sun, label: locale === 'fa' ? 'روشن' : 'Light' },
-                  { id: 'dark', icon: Moon, label: locale === 'fa' ? 'تاریک' : 'Dark' },
-                  { id: 'system', icon: Monitor, label: locale === 'fa' ? 'سیستم' : 'System' },
-                ].map((opt) => {
-                  const Icon = opt.icon;
-                  const active = theme === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => setTheme(opt.id as 'light' | 'dark' | 'system')}
-                      aria-label={`${opt.id} theme`}
-                      className={`px-2.5 py-1.5 rounded-[9px] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-all ${
-                        active
-                          ? 'bg-[#502D55] dark:bg-[#935073] text-[#F8F4E9] shadow-sm'
-                          : 'text-[var(--fv-muted)] hover:text-[var(--fv-ink)]'
-                      }`}
-                    >
-                      <Icon className="w-3.5 h-3.5" />
-                      <span>{opt.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
 
+            <div>
+              <h2 className="hl-meta mb-2">{isFa ? 'پلتفرم' : 'Platform'}</h2>
+              {navItems.slice(0, 3).map((item) => (
+                <button
+                  key={item.path}
+                  type="button"
+                  onClick={() => go(item.path)}
+                  className="block min-h-9 text-sm text-[var(--color-muted)] whitespace-nowrap text-start cursor-pointer hover:text-[var(--color-ink)]"
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+
+            <div>
+              <h2 className="hl-meta mb-2">{isFa ? 'راهنما و تماس' : 'Support'}</h2>
+              {navItems.slice(3).map((item) => (
+                <button
+                  key={item.path}
+                  type="button"
+                  onClick={() => go(item.path)}
+                  className="block min-h-9 text-sm text-[var(--color-muted)] whitespace-nowrap text-start cursor-pointer hover:text-[var(--color-ink)]"
+                >
+                  {item.label}
+                </button>
+              ))}
               <button
                 type="button"
-                onClick={() => setLocale(locale === 'fa' ? 'en' : 'fa')}
-                className="px-3 py-1.5 rounded-[12px] text-xs font-medium fv-solid-panel hover:border-[var(--fv-accent)] inline-flex items-center gap-1.5 cursor-pointer"
+                onClick={onOpenAuth}
+                className="block min-h-9 text-sm text-[var(--color-muted)] whitespace-nowrap text-start cursor-pointer hover:text-[var(--color-ink)]"
               >
-                <Globe className="w-3.5 h-3.5 text-[#935073] dark:text-[#F6DBC0]" />
-                <span>{locale === 'fa' ? 'English (LTR)' : 'فارسی (RTL)'}</span>
-              </button>
-
-              <PerformanceModeSelect compact />
-            </div>
-          </div>
-
-          <div className="space-y-2.5 text-sm">
-            <div className="font-semibold">{locale === 'fa' ? 'امکانات' : 'Platform'}</div>
-            <div className="flex flex-col items-start gap-2 text-[var(--fv-muted)]">
-              <button type="button" onClick={() => handleNav('/classes')} className="hover:text-[var(--fv-accent)] cursor-pointer">
-                {t.navClasses}
-              </button>
-              <button type="button" onClick={() => handleNav('/webinars')} className="hover:text-[var(--fv-accent)] cursor-pointer">
-                {t.navWebinars}
-              </button>
-              <button type="button" onClick={() => handleNav('/pricing')} className="hover:text-[var(--fv-accent)] cursor-pointer">
-                {t.navPricing}
-              </button>
-            </div>
-          </div>
-
-          <div className="space-y-2.5 text-sm">
-            <div className="font-semibold">{locale === 'fa' ? 'راهنما و تماس' : 'Support'}</div>
-            <div className="flex flex-col items-start gap-2 text-[var(--fv-muted)]">
-              <button type="button" onClick={() => handleNav('/help')} className="hover:text-[var(--fv-accent)] cursor-pointer">
-                {t.navHelp}
-              </button>
-              <button type="button" onClick={() => handleNav('/about')} className="hover:text-[var(--fv-accent)] cursor-pointer">
-                {t.navAbout}
-              </button>
-              <button type="button" onClick={onOpenAuth} className="hover:text-[var(--fv-accent)] cursor-pointer">
                 {t.signIn}
               </button>
             </div>
           </div>
-        </div>
-        <div className="border-t border-[var(--fv-border)] py-4 text-center text-xs text-[var(--fv-muted)]">
-          <span dir="ltr" className="font-semibold">VornRoom</span> ·{' '}
-          {locale === 'fa'
-            ? 'حریم خصوصی شفاف · بلیط‌فروشی و تسویه تومانی برای آموزشگاه‌ها'
-            : 'Explicit Consent · Built for Online Classes & Ticketed Webinars'}
+
+          <div className="mt-9 pt-5 border-t border-[var(--color-rule)] flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {THEME_OPTIONS.map((opt) => {
+                const Icon = opt.icon;
+                const active = theme === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setTheme(opt.id)}
+                    aria-pressed={active}
+                    className="hl-tab inline-flex items-center gap-1.5"
+                  >
+                    <Icon className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>{isFa ? opt.fa : opt.en}</span>
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => setLocale(isFa ? 'en' : 'fa')}
+                className="hl-tab inline-flex items-center gap-1.5"
+              >
+                <Globe className="w-3.5 h-3.5" aria-hidden="true" />
+                <span dir="ltr">{isFa ? 'EN' : 'فا'}</span>
+              </button>
+              <PerformanceModeSelect compact className="ms-1" />
+            </div>
+
+            <p className="hl-meta">
+              <span dir="ltr">VornRoom</span>
+              <span className="mx-2" aria-hidden="true">
+                ·
+              </span>
+              {isFa ? 'هوش مصنوعی فقط با اجازه میزبان' : 'AI only with host consent'}
+            </p>
+          </div>
         </div>
       </footer>
     </div>

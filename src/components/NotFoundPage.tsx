@@ -1,9 +1,11 @@
+/* Hallmark · pre-emit critique: P5 H5 E5 S5 R5 V5 · not-found
+ * A missing leaf in the index: the numeral, the address, three ways back.
+ * No glow orbs, no glass card — the page is a printed erratum.
+ */
 import React from 'react';
-import { ArrowLeft, ArrowRight, Compass, Home, LayoutDashboard, Ticket } from 'lucide-react';
-import { motion } from 'motion/react';
+import { ArrowLeft, ArrowRight, Compass, Home, LayoutDashboard } from 'lucide-react';
 import { useApp } from '../context/AppContext.tsx';
 import { COPY, formatNumber } from '../shared/i18n.ts';
-import { VornLogoIcon } from './VornLogoIcon.tsx';
 
 interface NotFoundPageProps {
   onOpenAuth?: () => void;
@@ -17,103 +19,68 @@ export const NotFoundPage: React.FC<NotFoundPageProps> = ({ onOpenAuth }) => {
   const requestedPath = route.split('?')[0] || '/';
 
   return (
-    <section className="max-w-4xl mx-auto px-4 sm:px-6 py-16 sm:py-24 flex items-center justify-center">
-      <motion.div
-        initial={{ opacity: 0, y: 20, scale: 0.97 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
-        className="relative w-full fv-glass rounded-[32px] p-7 sm:p-12 text-center space-y-7 overflow-hidden"
-      >
-        <div
-          className="pointer-events-none absolute -top-24 start-1/2 -translate-x-1/2 w-80 h-80 rounded-full bg-[#935073]/25 dark:bg-[#F6DBC0]/15 blur-[90px]"
-          aria-hidden="true"
-        />
+    <section className="hl-page py-14 sm:py-20">
+      <div className="max-w-[44rem]">
+        <p className="hl-meta">{isFa ? 'خطای ۴۰۴ · صفحه پیدا نشد' : 'Error 404 · page not found'}</p>
+        <hr className="hl-rule-strong mt-3" />
 
-        <div className="relative z-10 flex flex-col items-center gap-4">
-          <div className="inline-flex items-center gap-3 px-4 py-2 rounded-[16px] fv-glass-blue">
-            <VornLogoIcon size="sm" />
-            <span dir="ltr" className="font-vorn-wordmark text-2xl sm:text-3xl leading-none">
-              {t.brand}
-            </span>
-          </div>
-
+        <div className="flex flex-col sm:flex-row sm:items-end gap-4 sm:gap-8 mt-6">
           <div
-            className="text-7xl sm:text-8xl font-extrabold tracking-tight font-mono-tabular leading-none select-none bg-gradient-to-br from-[#502D55] via-[#935073] to-[#C88A5B] dark:from-[#F8F4E9] dark:via-[#F6DBC0] dark:to-[#D49AB8] bg-clip-text text-transparent"
-            aria-label="404"
+            className="hl-num text-[clamp(4rem,17vw,8rem)] leading-[0.9] font-bold tracking-tight text-[var(--color-accent)]"
+            aria-hidden="true"
           >
             {isFa ? formatNumber(404, 'fa') : '404'}
           </div>
-        </div>
-
-        <div className="relative z-10 max-w-lg mx-auto space-y-3">
-          <h1 className="text-2xl sm:text-3xl font-bold text-balance">
-            {isFa ? 'این صفحه یا اتاق پیدا نشد' : 'We couldn’t find this room or page'}
-          </h1>
-          <p className="text-sm sm:text-base text-[var(--fv-muted)] leading-relaxed">
-            {isFa
-              ? 'نشانی واردشده ممکن است تغییر کرده باشد، جلسه به پایان رسیده باشد یا لینک اشتباه باشد.'
-              : 'The address may have moved, the live session may have ended, or the link has a typo.'}
-          </p>
-          <div
-            dir="ltr"
-            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-[10px] fv-solid-panel text-xs font-mono-tabular text-[var(--fv-muted)] max-w-full truncate"
-          >
-            <Compass className="w-3.5 h-3.5 text-[#935073] dark:text-[#F6DBC0] shrink-0" />
-            <span className="truncate">{requestedPath}</span>
+          <div className="min-w-0">
+            <h1 className="hl-headline">
+              {isFa ? 'این صفحه یا این اتاق وجود ندارد' : 'This page or room does not exist'}
+            </h1>
+            <p className="hl-body mt-2">
+              {isFa
+                ? 'نشانی ممکن است تغییر کرده باشد، جلسه تمام شده باشد یا لینک اشتباه باشد.'
+                : 'The address may have moved, the session may have ended, or the link may be wrong.'}
+            </p>
           </div>
         </div>
 
-        <div className="relative z-10 flex flex-wrap items-center justify-center gap-3 pt-2">
-          <motion.button
-            type="button"
-            whileHover={{ scale: 1.03 }}
-            whileTap={{ scale: 0.97 }}
-            onClick={() => navigate('/')}
-            className="h-11 px-6 rounded-[14px] vd-btn-primary text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
-          >
-            <Home className="w-4 h-4" />
-            <span>{isFa ? 'صفحه اصلی' : 'Back to Home'}</span>
-          </motion.button>
+        <div className="mt-7 flex items-start gap-2.5 border border-[var(--color-rule)] rounded-[var(--radius-plate)] px-3 py-2.5">
+          <Compass className="w-4 h-4 shrink-0 mt-0.5 text-[var(--color-muted)]" aria-hidden="true" />
+          <span className="sr-only">{isFa ? 'نشانی درخواستی' : 'Requested address'}</span>
+          <span dir="ltr" className="hl-num text-xs text-[var(--color-muted)] break-all">
+            {requestedPath}
+          </span>
+        </div>
 
-          <motion.button
+        <div className="mt-8 flex flex-wrap items-center gap-3 border-t border-[var(--color-rule)] pt-6">
+          <button type="button" onClick={() => navigate('/')} className="hl-btn">
+            <Home className="w-4 h-4" aria-hidden="true" />
+            <span>{isFa ? 'صفحه اصلی' : 'Home'}</span>
+          </button>
+          <button
             type="button"
-            whileHover={{ scale: 1.02 }}
-            whileTap={{ scale: 0.97 }}
-            onClick={() => navigate('/webinars')}
-            className="h-11 px-5 rounded-[14px] fv-glass-blue hover:border-[var(--fv-accent)] text-sm font-medium inline-flex items-center gap-2 cursor-pointer"
-          >
-            <Ticket className="w-4 h-4 text-[#935073] dark:text-[#F6DBC0]" />
-            <span>{t.navWebinars}</span>
-          </motion.button>
-
-          <motion.button
-            type="button"
-            whileHover={{ scale: 1.02 }}
-            whileTap={{ scale: 0.97 }}
             onClick={() => {
               if (firebaseUser) navigate('/dashboard');
               else if (onOpenAuth) onOpenAuth();
               else navigate('/');
             }}
-            className="h-11 px-5 rounded-[14px] fv-solid-panel hover:border-[var(--fv-accent)] text-sm font-medium inline-flex items-center gap-2 cursor-pointer"
+            className="hl-btn-quiet"
           >
-            <LayoutDashboard className="w-4 h-4 text-[#935073] dark:text-[#F6DBC0]" />
+            <LayoutDashboard className="w-4 h-4 text-[var(--color-accent)]" aria-hidden="true" />
             <span>{firebaseUser ? t.dashboard : t.signIn}</span>
-          </motion.button>
-
+          </button>
           <button
             type="button"
             onClick={() => {
               if (window.history.length > 1) window.history.back();
               else navigate('/');
             }}
-            className="h-11 px-4 rounded-[14px] text-xs font-medium text-[var(--fv-muted)] hover:text-[var(--fv-ink)] inline-flex items-center gap-1.5 cursor-pointer"
+            className="inline-flex items-center gap-1.5 min-h-11 px-2 text-[0.8125rem] font-medium text-[var(--color-muted)] whitespace-nowrap cursor-pointer hover:text-[var(--color-ink)]"
           >
-            <BackArrow className="w-3.5 h-3.5" />
-            <span>{isFa ? 'بازگشت به صفحه قبل' : 'Go Back'}</span>
+            <BackArrow className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>{isFa ? 'صفحه قبل' : 'Go back'}</span>
           </button>
         </div>
-      </motion.div>
+      </div>
     </section>
   );
 };

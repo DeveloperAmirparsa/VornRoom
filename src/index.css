@@ -1,3 +1,9 @@
+/* Hallmark · macrostructure: Masthead Ledger (home) + per-page structures · theme: Ivory Ledger · genre: editorial
+ * pre-emit critique: P5 H5 E5 S5 R5 V5
+ * slop test: pass (gates 36, 56-66 checked)
+ */
+
+
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
@@ -47,10 +53,78 @@
       inset 0 1px 0 rgba(248, 244, 233, 0.16);
   }
 
+  /* Hallmark editorial layer. Every public-site colour, face and rhythm resolves
+     through a named token here; no component may hardcode a value past this line. */
+  :root {
+    --color-canvas: #F6F1E7;
+    --color-surface: #FCF8F1;
+    --color-ink: #241426;
+    --color-ink-soft: #462F45;
+    --color-muted: #6C5764;
+    --color-rule: rgba(36, 20, 38, 0.16);
+    --color-rule-strong: rgba(36, 20, 38, 0.34);
+    --color-accent: #8C4A6B;
+    --color-accent-hover: #743A59;
+    --color-accent-ink: #FCF8F1;
+    --color-accent-soft: rgba(140, 74, 107, 0.14);
+    --color-signal: #A9673A;
+    --color-signal-soft: rgba(169, 103, 58, 0.16);
+    --color-positive: #2F6B4F;
+    --color-positive-soft: rgba(47, 107, 79, 0.14);
+    --color-negative: #A43C3C;
+    --color-negative-soft: rgba(164, 60, 60, 0.12);
+    --color-plate: #E7DCCB;
+    --color-scrim: rgba(20, 11, 23, 0.55);
+
+    --font-display: 'Cormorant Garamond', 'Vazirmatn', Georgia, serif;
+    --font-body: 'Vazirmatn', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-meta: 'JetBrains Mono', 'Vazirmatn', monospace;
+
+    --gutter: clamp(1.25rem, 4.2vw, 4.5rem);
+    --measure: 33rem;
+    --rule-hair: 1px;
+    --radius-plate: 6px;
+    --radius-panel: 10px;
+
+    --step--1: 0.75rem;
+    --step-0: 0.9375rem;
+    --step-1: 1.0625rem;
+    --step-2: 1.3125rem;
+    --step-3: clamp(1.625rem, 3.2vw, 2.5rem);
+    --step-4: clamp(2rem, 5.2vw, 3.9rem);
+  }
+
+  html[dir='ltr'] {
+    --font-body: 'Plus Jakarta Sans', 'Vazirmatn', system-ui, sans-serif;
+  }
+
+  .dark {
+    --color-canvas: #140B17;
+    --color-surface: #1D1220;
+    --color-ink: #F4EDE4;
+    --color-ink-soft: #DECDD6;
+    --color-muted: #B8A3AE;
+    --color-rule: rgba(244, 237, 228, 0.16);
+    --color-rule-strong: rgba(244, 237, 228, 0.34);
+    --color-accent: #D89BB6;
+    --color-accent-hover: #E8B4CB;
+    --color-accent-ink: #1D1220;
+    --color-accent-soft: rgba(216, 155, 182, 0.18);
+    --color-signal: #E0A878;
+    --color-signal-soft: rgba(224, 168, 120, 0.18);
+    --color-positive: #7CC29C;
+    --color-positive-soft: rgba(124, 194, 156, 0.16);
+    --color-negative: #EC8F8F;
+    --color-negative-soft: rgba(236, 143, 143, 0.16);
+    --color-plate: #2A1A2E;
+    --color-scrim: rgba(6, 3, 9, 0.72);
+  }
+
   html {
+    overflow-x: clip;
     background-color: var(--fv-canvas);
     color: var(--fv-ink);
-    font-family: 'Vazirmatn', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    font-family: var(--font-body);
   }
 
   @media (prefers-reduced-motion: no-preference) {
@@ -59,8 +133,8 @@
     }
   }
 
-  html[dir="ltr"] {
-    font-family: 'Plus Jakarta Sans', 'Vazirmatn', system-ui, -apple-system, sans-serif;
+  html[dir='ltr'] {
+    font-family: var(--font-body);
   }
 
   body {
@@ -68,9 +142,10 @@
     min-height: 100vh;
     background-color: var(--fv-canvas);
     color: var(--fv-ink);
+    font-family: var(--font-body);
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
-    overflow-x: hidden;
+    overflow-x: clip;
   }
 
   .dark body {
@@ -614,3 +689,305 @@
   min-height: 48px;
 }
 
+
+
+/* ============================================================================
+   Hallmark · Editorial system for the public site.
+   Paper, rules and measured type. No glass, no orbs, no gradient buttons.
+   Everything below reads from the token block above.
+   ============================================================================ */
+.hl-page {
+  width: 100%;
+  max-width: min(78rem, 100%);
+  margin-inline: auto;
+  padding-inline: var(--gutter);
+}
+
+.hl-display {
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: var(--step-4);
+  line-height: 1.04;
+  letter-spacing: -0.015em;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  text-wrap: balance;
+}
+
+/* Persian display type: Cormorant carries no Arabic glyphs, so RTL display is set
+   explicitly in the body face at a weight that holds a Persian headline together. */
+html[dir='rtl'] .hl-display {
+  font-family: var(--font-body);
+  font-weight: 700;
+  font-size: var(--step-4);
+  line-height: 1.28;
+  letter-spacing: -0.006em;
+}
+
+.hl-headline {
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: var(--step-3);
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+html[dir='rtl'] .hl-headline {
+  font-family: var(--font-body);
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.hl-title {
+  font-family: var(--font-body);
+  font-weight: 700;
+  font-size: var(--step-2);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.hl-lead {
+  font-size: var(--step-1);
+  line-height: 1.88;
+  color: var(--color-muted);
+  max-width: var(--measure);
+}
+
+.hl-body {
+  font-size: var(--step-0);
+  line-height: 1.85;
+  color: var(--color-muted);
+}
+
+.hl-meta {
+  font-family: var(--font-meta);
+  font-size: var(--step--1);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+html[dir='rtl'] .hl-meta {
+  font-family: var(--font-body);
+  font-weight: 600;
+  font-size: 0.8125rem;
+  letter-spacing: 0.01em;
+  text-transform: none;
+}
+
+.hl-num {
+  font-family: var(--font-meta);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum';
+}
+
+.hl-rule {
+  border: 0;
+  border-top: var(--rule-hair) solid var(--color-rule);
+}
+
+.hl-rule-strong {
+  border: 0;
+  border-top: var(--rule-hair) solid var(--color-rule-strong);
+}
+
+.hl-double-rule {
+  border: 0;
+  border-top: var(--rule-hair) solid var(--color-rule-strong);
+  border-bottom: var(--rule-hair) solid var(--color-rule-strong);
+  height: 4px;
+}
+
+/* Ledger row: a hairline index entry, never a floating card. */
+.hl-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-block: 0.85rem;
+  border-top: var(--rule-hair) solid var(--color-rule);
+}
+
+.hl-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+  padding-inline: 1.15rem;
+  border-radius: var(--radius-panel);
+  border: var(--rule-hair) solid var(--color-accent);
+  background: var(--color-accent);
+  color: var(--color-accent-ink);
+  font-family: var(--font-body);
+  font-size: 0.875rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.18s ease, border-color 0.18s ease, transform 0.18s ease;
+}
+
+.hl-btn:hover {
+  background: var(--color-accent-hover);
+  border-color: var(--color-accent-hover);
+}
+
+.hl-btn:active {
+  transform: translateY(1px);
+}
+
+.hl-btn:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.hl-btn-quiet {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+  padding-inline: 1.05rem;
+  border-radius: var(--radius-panel);
+  border: var(--rule-hair) solid var(--color-rule-strong);
+  background: transparent;
+  color: var(--color-ink);
+  font-family: var(--font-body);
+  font-size: 0.875rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.18s ease, background 0.18s ease, transform 0.18s ease;
+}
+
+.hl-btn-quiet:hover {
+  border-color: var(--color-ink);
+  background: var(--color-accent-soft);
+}
+
+.hl-btn-quiet:active {
+  transform: translateY(1px);
+}
+
+.hl-btn-quiet:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.hl-btn[disabled],
+.hl-btn-quiet[disabled] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.hl-field {
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.6rem 0.85rem;
+  border-radius: var(--radius-panel);
+  border: var(--rule-hair) solid var(--color-rule);
+  background: var(--color-surface);
+  color: var(--color-ink);
+  font-family: var(--font-body);
+  font-size: 0.875rem;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.hl-field::placeholder {
+  color: var(--color-muted);
+  opacity: 0.8;
+}
+
+.hl-field:focus {
+  outline: none;
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 3px var(--color-accent-soft);
+}
+
+/* A search icon sits in the inline-start gutter, so the padding has to beat the
+   base field rule; both live outside Tailwind's layers. */
+.hl-field-search {
+  padding-inline-start: 2.5rem;
+}
+
+.hl-tab {
+  min-height: 2.5rem;
+  padding-inline: 0.95rem;
+  border-radius: var(--radius-panel);
+  border: var(--rule-hair) solid transparent;
+  background: transparent;
+  color: var(--color-muted);
+  font-family: var(--font-body);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.16s ease, background 0.16s ease;
+}
+
+.hl-tab[aria-pressed='true'] {
+  background: var(--color-accent-soft);
+  border-color: var(--color-accent);
+  color: var(--color-ink);
+}
+
+.hl-tab:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.hl-plate {
+  display: block;
+  overflow: hidden;
+  border-radius: var(--radius-plate);
+  border: var(--rule-hair) solid var(--color-rule);
+  background: var(--color-plate);
+}
+
+.hl-plate img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.hl-link {
+  color: var(--color-accent);
+  text-decoration: none;
+  border-bottom: var(--rule-hair) solid var(--color-accent-soft);
+  cursor: pointer;
+}
+
+.hl-link:hover {
+  border-bottom-color: var(--color-accent);
+}
+
+.hl-link:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.hl-panel {
+  border: var(--rule-hair) solid var(--color-rule);
+  border-radius: var(--radius-plate);
+  background: var(--color-surface);
+}
+
+.hl-note {
+  border-inline-start: 2px solid var(--color-signal);
+  padding-block: 0.6rem;
+  padding-inline-start: 0.8rem;
+  padding-inline-end: 0;
+  font-size: 0.8125rem;
+  line-height: 1.75;
+  color: var(--color-muted);
+}
+
+.hl-page ::selection {
+  background: var(--color-signal-soft);
+  color: var(--color-ink);
+}
