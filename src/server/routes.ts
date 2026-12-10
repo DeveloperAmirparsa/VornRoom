@@ -1727,7 +1727,13 @@ export function registerRoutes(app: Express) {
             .update(sessionParticipants)
             .set({
               displayName,
-              status: existing[0].status === 'joined' ? 'joined' : initialStatus,
+              // A participant the host removed must be admitted again, not re-enter straight away.
+              status:
+                existing[0].status === 'joined'
+                  ? 'joined'
+                  : existing[0].status === 'removed' && !isOrgHost
+                    ? 'waiting'
+                    : initialStatus,
             })
             .where(eq(sessionParticipants.id, existing[0].id))
             .returning();
@@ -1989,6 +1995,12 @@ export function registerRoutes(app: Express) {
         return;
       }
       const targetKey = target.userId ? `u_${target.userId}` : target.guestId || target.id;
+
+      // Only the host may act on the host or on other moderators.
+      if ((target.role === 'host' || target.role === 'moderator') && roomUser.role !== 'host') {
+        res.status(403).json({ error: 'Only the host can moderate the host or other moderators.' });
+        return;
+      }
 
       if (action === 'admit') {
         await db.update(sessionParticipants).set({ status: 'joined' }).where(eq(sessionParticipants.id, target.id));
@@ -3272,41 +3284,50 @@ export function registerRoutes(app: Express) {
         res.status(404).json({ error: 'Payment attempt not found' });
         return;
       }
-      // Idempotency guard
-      if (payment.status !== 'pending') {
-        res.json({ payment });
+      // Claim the attempt atomically: only a still-pending payment can be settled, so two
+      // concurrent verifications cannot both create a subscription.
+      const [claimed] = await db
+        .update(payments)
+        .set({ status: outcome })
+        .where(and(eq(payments.id, payment.id), eq(payments.status, 'pending')))
+        .returning();
+      if (!claimed) {
+        const [current] = await db.select().from(payments).where(eq(payments.id, payment.id)).limit(1);
+        res.json({ payment: current ?? payment });
         return;
       }
 
       if (outcome === 'failed') {
-        const [updated] = await db
-          .update(payments)
-          .set({ status: 'failed' })
-          .where(eq(payments.id, payment.id))
-          .returning();
-        res.json({ payment: updated });
+        res.json({ payment: claimed });
         return;
       }
 
       const [planRow] = await db.select().from(plans).where(eq(plans.id, payment.planId)).limit(1);
       const periodDays = payment.billingPeriod === 'annual' ? 365 : 30;
-      const [sub] = await db
-        .insert(subscriptions)
-        .values({
-          organizationId: access.org.id,
-          planId: payment.planId,
-          billingPeriod: payment.billingPeriod,
-          status: 'active',
-          priceSnapshotToman: payment.amountToman,
-          planVersion: planRow?.version ?? 1,
-          discountToman: payment.discountToman || 0,
-          currentPeriodEnd: new Date(Date.now() + periodDays * 86400 * 1000),
-        })
-        .returning();
+      let sub: typeof subscriptions.$inferSelect;
+      try {
+        [sub] = await db
+          .insert(subscriptions)
+          .values({
+            organizationId: access.org.id,
+            planId: payment.planId,
+            billingPeriod: payment.billingPeriod,
+            status: 'active',
+            priceSnapshotToman: payment.amountToman,
+            planVersion: planRow?.version ?? 1,
+            discountToman: payment.discountToman || 0,
+            currentPeriodEnd: new Date(Date.now() + periodDays * 86400 * 1000),
+          })
+          .returning();
+      } catch (err) {
+        // Release the claim so the attempt can be verified again.
+        await db.update(payments).set({ status: 'pending' }).where(eq(payments.id, payment.id));
+        throw err;
+      }
 
       const [updated] = await db
         .update(payments)
-        .set({ status: 'verified', subscriptionId: sub.id })
+        .set({ subscriptionId: sub.id })
         .where(eq(payments.id, payment.id))
         .returning();
 
@@ -3494,36 +3515,52 @@ export function registerRoutes(app: Express) {
       res.status(401).json({ error: 'Missing X-API-Key header' });
       return;
     }
-    const [keyRow] = await db
-      .select()
-      .from(apiKeys)
-      .where(and(eq(apiKeys.keyHash, hashApiKey(rawKey)), isNull(apiKeys.revokedAt)));
-    if (!keyRow) {
-      res.status(401).json({ error: 'Invalid or revoked API key' });
+    try {
+      const [keyRow] = await db
+        .select()
+        .from(apiKeys)
+        .where(and(eq(apiKeys.keyHash, hashApiKey(rawKey)), isNull(apiKeys.revokedAt)));
+      if (!keyRow) {
+        res.status(401).json({ error: 'Invalid or revoked API key' });
+        return;
+      }
+      req.apiKeyOrgId = keyRow.organizationId;
+      req.apiScopes = keyRow.scopes;
+    } catch (error) {
+      console.error('Public API key lookup error:', error);
+      res.status(503).json({ error: 'Unable to verify API key.' });
       return;
     }
-    req.apiKeyOrgId = keyRow.organizationId;
-    req.apiScopes = keyRow.scopes;
     next();
   });
 
   app.get('/api/v1/sessions', async (req: Request & { apiKeyOrgId?: string }, res) => {
-    const list = await db
-      .select({
-        id: sessions.id,
-        title: sessions.title,
-        template: sessions.template,
-        status: sessions.status,
-        startedAt: sessions.startedAt,
-      })
-      .from(sessions)
-      .where(eq(sessions.organizationId, req.apiKeyOrgId!));
-    res.json({ data: list });
+    try {
+      const list = await db
+        .select({
+          id: sessions.id,
+          title: sessions.title,
+          template: sessions.template,
+          status: sessions.status,
+          startedAt: sessions.startedAt,
+        })
+        .from(sessions)
+        .where(eq(sessions.organizationId, req.apiKeyOrgId!));
+      res.json({ data: list });
+    } catch (error) {
+      console.error('Public API sessions error:', error);
+      res.status(500).json({ error: 'Unable to load sessions.' });
+    }
   });
 
   app.get('/api/v1/sessions/:sessionId/attendance', async (req: Request & { apiKeyOrgId?: string }, res) => {
-    const rows = await computeSessionAttendance(req.apiKeyOrgId!, req.params['sessionId']);
-    res.json({ data: rows });
+    try {
+      const rows = await computeSessionAttendance(req.apiKeyOrgId!, req.params['sessionId']);
+      res.json({ data: rows });
+    } catch (error) {
+      console.error('Public API attendance error:', error);
+      res.status(500).json({ error: 'Unable to load attendance.' });
+    }
   });
 
   // =========================================================================
@@ -4308,11 +4345,17 @@ export function registerRoutes(app: Express) {
         return;
       }
 
+      // Claim the registration only if its status is still the one we read, so two concurrent
+      // verifications cannot both count the seats.
       const [updated] = await db
         .update(webinarRegistrations)
         .set({ paymentStatus: 'paid', paidAt: new Date() })
-        .where(eq(webinarRegistrations.id, reg.id))
+        .where(and(eq(webinarRegistrations.id, reg.id), eq(webinarRegistrations.paymentStatus, reg.paymentStatus)))
         .returning();
+      if (!updated) {
+        res.status(409).json({ error: 'پرداخت این بلیط در حال پردازش است. لطفاً صفحه را تازه کنید.' });
+        return;
+      }
 
       await db
         .update(webinarTickets)
@@ -4356,7 +4399,7 @@ export function registerRoutes(app: Express) {
     }
   });
 
-  app.get('/api/public/tickets/:ticketCode', async (req, res) => {
+  app.get('/api/public/tickets/:ticketCode', rateLimit('ticket_lookup', 30, 60_000), async (req, res) => {
     try {
       const code = String(req.params['ticketCode'] || '').trim().toUpperCase();
       if (!code) {

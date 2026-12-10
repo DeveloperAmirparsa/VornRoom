@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, MoreHorizontal, Search, X } from 'lucide-react';
+import { MoreHorizontal, Search, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { handleLinearNavKeyDown } from '../lib/useSpatialNav.ts';
 
@@ -45,9 +45,9 @@ const ACCENT_MAP: Record<NonNullable<ScrollMenuItem['accent']>, string> = {
 };
 
 /**
- * PaletteScrollMenu: Custom Frosted Violet scroll menu with animated active capsule,
- * live vertical scroll progress rail, sticky gradient group headers, quick-jump pills,
- * keyboard/D-Pad spatial navigation, and responsive mobile bottom bar + sheet.
+ * PaletteScrollMenu: Violet Dusk sidebar. Desktop: a single glass panel with a quiet header,
+ * flat group labels, rows with an icon tile, a tinted active row and a sliding accent bar,
+ * and edge fades for scrolling. Mobile: a horizontal ribbon, a bottom thumb-zone bar and a sheet.
  */
 export const PaletteScrollMenu: React.FC<PaletteScrollMenuProps> = ({
   items,
@@ -66,10 +66,9 @@ export const PaletteScrollMenu: React.FC<PaletteScrollMenuProps> = ({
   className = '',
 }) => {
   const isFa = locale === 'fa';
-  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const scrollContainerRef = useRef<HTMLElement | null>(null);
   const mobileRibbonRef = useRef<HTMLDivElement | null>(null);
   const [query, setQuery] = useState('');
-  const [scrollRatio, setScrollRatio] = useState(0);
   const [canScrollUp, setCanScrollUp] = useState(false);
   const [canScrollDown, setCanScrollDown] = useState(false);
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
@@ -98,13 +97,10 @@ export const PaletteScrollMenu: React.FC<PaletteScrollMenuProps> = ({
     if (!el) return;
     const maxScroll = el.scrollHeight - el.clientHeight;
     if (maxScroll <= 4) {
-      setScrollRatio(0);
       setCanScrollUp(false);
       setCanScrollDown(false);
       return;
     }
-    const ratio = Math.min(1, Math.max(0, el.scrollTop / maxScroll));
-    setScrollRatio(ratio);
     setCanScrollUp(el.scrollTop > 12);
     setCanScrollDown(el.scrollTop < maxScroll - 12);
   }, []);
@@ -133,10 +129,6 @@ export const PaletteScrollMenu: React.FC<PaletteScrollMenuProps> = ({
     }
   };
 
-  const scrollStep = (delta: number) => {
-    scrollContainerRef.current?.scrollBy({ top: delta, behavior: 'smooth' });
-  };
-
   const mobilePrimary = useMemo(() => {
     if (mobilePrimaryIds && mobilePrimaryIds.length > 0) {
       const picked = mobilePrimaryIds
@@ -149,21 +141,26 @@ export const PaletteScrollMenu: React.FC<PaletteScrollMenuProps> = ({
 
   const activeInMore = !mobilePrimary.some((p) => p.id === activeId);
 
+  // Edge fades show where the list continues, instead of nudge buttons.
+  const topStop = canScrollUp ? 'transparent 0px, #000 24px' : '#000 0px';
+  const bottomStop = canScrollDown ? '#000 calc(100% - 24px), transparent 100%' : '#000 100%';
+  const fadeMask =
+    canScrollUp || canScrollDown ? `linear-gradient(to bottom, ${topStop}, ${bottomStop})` : undefined;
+
   return (
     <>
-      {/* DESKTOP & TABLET EXPANDED PALETTE SCROLL MENU */}
+      {/* DESKTOP & TABLET SIDEBAR */}
       <div
-        className={`relative hidden lg:flex flex-col h-full min-h-0 rounded-[24px] fv-glass overflow-hidden border border-[#935073]/25 dark:border-[#F6DBC0]/20 shadow-[0_20px_50px_-24px_rgba(80,45,85,0.45)] ${className}`}
+        className={`relative hidden lg:flex flex-col h-full min-h-0 rounded-[22px] fv-glass overflow-hidden ${className}`}
       >
-        {/* Top Decorative Gradient Sheen */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-[#935073]/16 via-[#F6DBC0]/8 to-transparent dark:from-[#935073]/25 dark:via-[#502D55]/10"
+          className="pointer-events-none absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-[#935073]/12 to-transparent dark:from-[#935073]/20"
         />
 
-        {/* Menu Header */}
+        {/* Header */}
         {(title || headerSlot || searchable) && (
-          <div className="relative z-10 p-3.5 pb-2.5 border-b border-[var(--fv-border)] space-y-2.5 shrink-0">
+          <div className="relative z-10 p-3 space-y-3 border-b border-[var(--fv-border)] shrink-0">
             {headerSlot}
             {!collapsed && (title || subtitle) && (
               <div className="px-1">
@@ -180,26 +177,26 @@ export const PaletteScrollMenu: React.FC<PaletteScrollMenuProps> = ({
 
             {searchable && !collapsed && (
               <div className="relative">
-                <Search className="w-3.5 h-3.5 text-[#935073] dark:text-[#F6DBC0]/70 absolute top-2.5 start-3 pointer-events-none" />
+                <Search className="w-3.5 h-3.5 text-[#935073] dark:text-[#F6DBC0]/70 absolute top-1/2 -translate-y-1/2 start-3 pointer-events-none" />
                 <input
                   type="search"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder={isFa ? 'فیلتر سریع منو...' : 'Quick filter...'}
-                  className="w-full h-8.5 ps-8 pe-3 rounded-[11px] vd-surface-input text-xs focus:ring-2 focus:ring-[#935073]/40"
+                  placeholder={isFa ? 'جستجو در منو...' : 'Search menu...'}
+                  className="w-full h-9 ps-9 pe-3 rounded-[12px] vd-surface-input text-xs focus:ring-2 focus:ring-[#935073]/40"
                 />
               </div>
             )}
 
-            {/* Quick-Jump Group Dots / Chips when multiple groups */}
+            {/* Quick-jump chips when there are several groups */}
             {!collapsed && groupedSections.length > 1 && !query && (
-              <div className="flex items-center gap-1 overflow-x-auto fv-palette-scroll-hide pb-0.5">
+              <div className="flex items-center gap-1.5 overflow-x-auto fv-palette-scroll-hide">
                 {groupedSections.map((sec) => (
                   <button
                     key={sec.group.id}
                     type="button"
                     onClick={() => jumpToGroup(sec.group.id)}
-                    className="px-2 py-1 rounded-[8px] text-[10px] font-semibold whitespace-nowrap shrink-0 bg-[#502D55]/8 hover:bg-[#502D55]/16 dark:bg-[#F6DBC0]/8 dark:hover:bg-[#F6DBC0]/18 text-[#502D55] dark:text-[#F6DBC0] transition-colors cursor-pointer"
+                    className="px-2.5 py-1 rounded-full text-[10.5px] font-semibold whitespace-nowrap shrink-0 bg-[#502D55]/8 hover:bg-[#502D55]/14 dark:bg-[#F6DBC0]/8 dark:hover:bg-[#F6DBC0]/16 text-[#502D55] dark:text-[#F6DBC0] transition-colors cursor-pointer"
                   >
                     {sec.group.label}
                   </button>
@@ -209,168 +206,118 @@ export const PaletteScrollMenu: React.FC<PaletteScrollMenuProps> = ({
           </div>
         )}
 
-        {/* Scrollable Area + Live Palette Scroll Rail */}
-        <div className="relative flex-1 min-h-0 flex">
-          {/* Up Edge Fade & Nudge Button */}
-          <AnimatePresence>
-            {canScrollUp && (
-              <motion.button
-                type="button"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                onClick={() => scrollStep(-140)}
-                aria-label={isFa ? 'اسکرول به بالا' : 'Scroll up'}
-                className="absolute top-1.5 inset-x-3 z-20 h-6 rounded-[9px] bg-gradient-to-b from-[#F8F4E9]/95 to-[#F8F4E9]/60 dark:from-[#210D28]/95 dark:to-[#210D28]/60 border border-[var(--fv-border)] flex items-center justify-center text-[#935073] dark:text-[#F6DBC0] shadow-sm cursor-pointer"
-              >
-                <ChevronUp className="w-3.5 h-3.5" />
-              </motion.button>
-            )}
-          </AnimatePresence>
+        {/* Items */}
+        <nav
+          ref={scrollContainerRef}
+          onScroll={syncScrollIndicators}
+          onKeyDown={(e) => handleLinearNavKeyDown(e, scrollContainerRef, { orientation: 'vertical', rtl: isFa })}
+          aria-label={title || (isFa ? 'منوی ناوبری' : 'Navigation Menu')}
+          style={fadeMask ? { maskImage: fadeMask, WebkitMaskImage: fadeMask } : undefined}
+          className="flex-1 min-h-0 overflow-y-auto fv-palette-scroll px-2.5 py-2 space-y-3"
+        >
+          {groupedSections.length === 0 ? (
+            <div className="py-8 text-center text-xs text-[var(--fv-muted)]">
+              {isFa ? 'موردی یافت نشد.' : 'No matching items.'}
+            </div>
+          ) : (
+            groupedSections.map((section) => (
+              <div key={section.group.id} data-group-anchor={section.group.id} className="space-y-0.5">
+                {!collapsed ? (
+                  <div className="flex items-center gap-2 px-2.5 pt-1 pb-1">
+                    <span className="text-[10.5px] font-bold tracking-wide text-[var(--fv-muted)] truncate">
+                      {section.group.label}
+                    </span>
+                    <span className="flex-1 h-px bg-[var(--fv-border)]" />
+                  </div>
+                ) : (
+                  <span className="block h-px mx-3 my-1 bg-[var(--fv-border)]" aria-hidden="true" />
+                )}
 
-          {/* Items Scroll List */}
-          <nav
-            ref={scrollContainerRef}
-            onScroll={syncScrollIndicators}
-            onKeyDown={(e) => handleLinearNavKeyDown(e, scrollContainerRef, { orientation: 'vertical', rtl: isFa })}
-            aria-label={title || (isFa ? 'منوی ناوبری' : 'Navigation Menu')}
-            className="flex-1 min-h-0 overflow-y-auto fv-palette-scroll px-2.5 py-2.5 space-y-4"
-          >
-            {groupedSections.length === 0 ? (
-              <div className="py-8 text-center text-xs text-[var(--fv-muted)]">
-                {isFa ? 'موردی یافت نشد.' : 'No matching items.'}
-              </div>
-            ) : (
-              groupedSections.map((section) => (
-                <div key={section.group.id} data-group-anchor={section.group.id} className="space-y-1">
-                  {!collapsed && (
-                    <div className="sticky top-0 z-10 -mx-1 px-2.5 py-1 rounded-[9px] backdrop-blur-md bg-[#F8F4E9]/75 dark:bg-[#1E0B24]/75 flex items-center gap-2">
-                      <span
-                        className="w-1.5 h-3.5 rounded-full shrink-0 bg-gradient-to-b from-[#502D55] via-[#935073] to-[#F6DBC0]"
-                        aria-hidden="true"
-                      />
-                      <span className="text-[10.5px] font-bold tracking-wide text-[#502D55]/85 dark:text-[#F6DBC0]/85 truncate">
-                        {section.group.label}
-                      </span>
-                      <span className="flex-1 h-px bg-gradient-to-r from-[#935073]/30 to-transparent" />
-                    </div>
-                  )}
+                {section.items.map((item) => {
+                  const Icon = item.icon;
+                  const active = activeId === item.id;
+                  const grad = ACCENT_MAP[item.accent || 'plum'];
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      data-nav-item="true"
+                      data-menu-id={item.id}
+                      aria-current={active ? 'page' : undefined}
+                      title={collapsed ? item.label : undefined}
+                      onClick={() => onSelect(item.id)}
+                      className={`group relative w-full min-h-[44px] rounded-[14px] py-1.5 flex items-center gap-3 text-start cursor-pointer transition-colors duration-200 ${
+                        collapsed ? 'justify-center px-0' : 'justify-between ps-3 pe-2.5'
+                      } ${
+                        active
+                          ? 'bg-[#935073]/12 dark:bg-[#935073]/22'
+                          : 'hover:bg-[#502D55]/6 dark:hover:bg-[#F6DBC0]/8'
+                      }`}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId={`${layoutIdPrefix}-indicator`}
+                          transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                          aria-hidden="true"
+                          className="absolute start-0 top-2 bottom-2 w-[3px] rounded-full bg-gradient-to-b from-[#502D55] via-[#935073] to-[#C88A5B] dark:from-[#F6DBC0] dark:via-[#D49AB8] dark:to-[#935073]"
+                        />
+                      )}
 
-                  <div className="space-y-1">
-                    {section.items.map((item) => {
-                      const Icon = item.icon;
-                      const active = activeId === item.id;
-                      const grad = ACCENT_MAP[item.accent || 'plum'];
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          data-nav-item="true"
-                          data-menu-id={item.id}
-                          title={collapsed ? item.label : undefined}
-                          onClick={() => onSelect(item.id)}
-                          className={`group relative w-full min-h-[42px] rounded-[13px] ${
-                            collapsed ? 'px-2 justify-center' : 'px-2.5 justify-between'
-                          } py-2 flex items-center gap-2.5 text-start cursor-pointer transition-all duration-200 ${
+                      <span className="relative z-10 flex items-center gap-3 min-w-0">
+                        <span
+                          className={`w-8 h-8 rounded-[10px] shrink-0 flex items-center justify-center transition-all duration-200 group-hover:scale-105 ${
                             active
-                              ? 'text-[#F8F4E9]'
-                              : 'text-[var(--fv-ink)] hover:bg-[#502D55]/8 dark:hover:bg-[#F6DBC0]/10'
+                              ? `bg-gradient-to-br ${grad} text-[#F8F4E9] shadow-[0_8px_18px_-8px_rgba(147,80,115,0.8)]`
+                              : 'bg-[#502D55]/9 dark:bg-[#F6DBC0]/12 text-[#502D55] dark:text-[#F6DBC0]'
                           }`}
                         >
-                          {active && (
-                            <motion.span
-                              layoutId={`${layoutIdPrefix}-capsule`}
-                              transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                              className={`absolute inset-0 rounded-[13px] bg-gradient-to-r ${grad} shadow-[0_10px_24px_-10px_rgba(147,80,115,0.75)] ring-1 ring-[#F6DBC0]/35`}
-                            />
-                          )}
+                          <Icon className="w-4 h-4" />
+                        </span>
 
-                          <span className="relative z-10 flex items-center gap-2.5 min-w-0">
+                        {!collapsed && (
+                          <span className="min-w-0 flex-1">
                             <span
-                              className={`w-7 h-7 rounded-[9px] shrink-0 flex items-center justify-center transition-transform duration-200 group-hover:scale-105 ${
-                                active
-                                  ? 'bg-[#F8F4E9]/18 text-[#F6DBC0]'
-                                  : 'bg-[#502D55]/10 dark:bg-[#F6DBC0]/12 text-[#502D55] dark:text-[#F6DBC0]'
+                              className={`block text-[13px] truncate text-[var(--fv-ink)] ${
+                                active ? 'font-bold' : 'font-semibold'
                               }`}
                             >
-                              <Icon className="w-4 h-4" />
+                              {item.label}
                             </span>
-
-                            {!collapsed && (
-                              <span className="min-w-0 flex-1">
-                                <span className="block text-xs font-semibold truncate">{item.label}</span>
-                                {item.subtitle && (
-                                  <span
-                                    className={`block text-[10px] truncate ${
-                                      active ? 'text-[#F6DBC0]/85' : 'text-[var(--fv-muted)]'
-                                    }`}
-                                  >
-                                    {item.subtitle}
-                                  </span>
-                                )}
+                            {item.subtitle && (
+                              <span
+                                className={`block text-[10.5px] truncate ${
+                                  active ? 'text-[#935073] dark:text-[#F6DBC0]' : 'text-[var(--fv-muted)]'
+                                }`}
+                              >
+                                {item.subtitle}
                               </span>
                             )}
                           </span>
+                        )}
+                      </span>
 
-                          {!collapsed && item.badge !== undefined && Number(item.badge) > 0 && (
-                            <span
-                              className={`relative z-10 text-[11px] font-mono-tabular font-bold px-2 py-0.5 rounded-[7px] shrink-0 ${
-                                active
-                                  ? 'bg-[#F8F4E9]/20 text-[#F8F4E9]'
-                                  : 'bg-[#935073]/12 dark:bg-[#F6DBC0]/14 text-[#502D55] dark:text-[#F6DBC0]'
-                              }`}
-                            >
-                              {item.badge}
-                            </span>
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              ))
-            )}
-          </nav>
-
-          {/* Palette Scroll Progress Track Rail */}
-          {(canScrollUp || canScrollDown) && !collapsed && (
-            <div
-              aria-hidden="true"
-              className="w-2.5 py-3 px-0.5 flex flex-col items-center justify-center shrink-0"
-            >
-              <div className="relative w-1 h-full rounded-full bg-[#502D55]/12 dark:bg-[#F6DBC0]/10 overflow-hidden">
-                <div
-                  className="absolute inset-x-0 rounded-full bg-gradient-to-b from-[#502D55] via-[#935073] to-[#F6DBC0] transition-all duration-150"
-                  style={{
-                    height: '28%',
-                    top: `${scrollRatio * 72}%`,
-                  }}
-                />
+                      {!collapsed && item.badge !== undefined && Number(item.badge) > 0 && (
+                        <span
+                          className={`relative z-10 text-[11px] font-mono-tabular font-bold min-w-[22px] h-5 px-1.5 rounded-full inline-flex items-center justify-center shrink-0 ${
+                            active
+                              ? 'bg-[#935073] text-[#F8F4E9]'
+                              : 'bg-[#502D55]/10 text-[#502D55] dark:bg-[#F6DBC0]/14 dark:text-[#F6DBC0]'
+                          }`}
+                        >
+                          {item.badge}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
               </div>
-            </div>
+            ))
           )}
+        </nav>
 
-          {/* Down Edge Fade & Nudge Button */}
-          <AnimatePresence>
-            {canScrollDown && (
-              <motion.button
-                type="button"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                onClick={() => scrollStep(140)}
-                aria-label={isFa ? 'اسکرول به پایین' : 'Scroll down'}
-                className="absolute bottom-1.5 inset-x-3 z-20 h-6 rounded-[9px] bg-gradient-to-t from-[#F8F4E9]/95 to-[#F8F4E9]/60 dark:from-[#210D28]/95 dark:to-[#210D28]/60 border border-[var(--fv-border)] flex items-center justify-center text-[#935073] dark:text-[#F6DBC0] shadow-sm cursor-pointer"
-              >
-                <ChevronDown className="w-3.5 h-3.5" />
-              </motion.button>
-            )}
-          </AnimatePresence>
-        </div>
-
-        {/* Menu Footer */}
+        {/* Footer */}
         {footerSlot && (
-          <div className="relative z-10 p-3 border-t border-[var(--fv-border)] shrink-0 bg-[#502D55]/[0.03] dark:bg-[#F6DBC0]/[0.03]">
+          <div className="relative z-10 p-3 border-t border-[var(--fv-border)] shrink-0">
             {footerSlot}
           </div>
         )}

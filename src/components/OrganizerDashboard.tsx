@@ -947,8 +947,8 @@ export const OrganizerDashboard: React.FC = () => {
 
       {/* Desktop Custom Palette Scroll Sidebar */}
       <aside
-        className={`relative z-20 hidden lg:flex shrink-0 flex-col fv-glass border-e border-[var(--fv-border)] sticky top-0 h-[100dvh] transition-all duration-300 ${
-          sidebarCollapsed ? 'w-[84px]' : 'w-72'
+        className={`relative z-20 hidden lg:flex shrink-0 flex-col sticky top-0 h-[100dvh] p-3 transition-[width] duration-300 ${
+          sidebarCollapsed ? 'w-[92px]' : 'w-[296px]'
         }`}
       >
         <PaletteScrollMenu

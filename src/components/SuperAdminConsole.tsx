@@ -516,8 +516,8 @@ export const SuperAdminConsole: React.FC = () => {
     <div className="min-h-[100dvh] bg-[var(--fv-canvas)] text-[var(--fv-ink)] flex flex-col lg:flex-row">
       {/* Desktop Palette Scroll Menu Sidebar (sticky viewport-height) */}
       <aside
-        className={`hidden lg:block shrink-0 p-3 transition-all duration-200 lg:sticky lg:top-0 lg:h-[100dvh] ${
-          sidebarCollapsed ? 'w-22' : 'w-80'
+        className={`hidden lg:block shrink-0 p-3 transition-[width] duration-300 lg:sticky lg:top-0 lg:h-[100dvh] ${
+          sidebarCollapsed ? 'w-[92px]' : 'w-[296px]'
         }`}
       >
         <PaletteScrollMenu

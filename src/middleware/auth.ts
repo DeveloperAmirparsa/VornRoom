@@ -205,7 +205,14 @@ export const requireAuth = async (
   res: Response,
   next: NextFunction,
 ): Promise<void> => {
-  const result = await resolveSessionFromRequest(req);
+  let result: Awaited<ReturnType<typeof resolveSessionFromRequest>>;
+  try {
+    result = await resolveSessionFromRequest(req);
+  } catch (err) {
+    console.error('Auth check failed:', err);
+    res.status(503).json({ error: 'Authentication is temporarily unavailable. Please try again.' });
+    return;
+  }
   if (!result.ok) {
     res.status(result.errorStatus || 401).json({ error: result.errorMessage || 'Unauthorized' });
     return;

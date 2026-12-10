@@ -98,6 +98,26 @@ async function startServer() {
     });
   }
 
+  // JSON errors for anything a middleware throws (oversized uploads, malformed JSON bodies).
+  app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (res.headersSent) {
+      next(err);
+      return;
+    }
+    const e = err as { status?: number; statusCode?: number; code?: string; message?: string };
+    if (e.code === 'LIMIT_FILE_SIZE') {
+      res.status(413).json({ error: 'File is too large.' });
+      return;
+    }
+    const status = e.status || e.statusCode || 500;
+    if (status >= 500) {
+      console.error('Unhandled request error:', err);
+      res.status(500).json({ error: 'Internal server error.' });
+      return;
+    }
+    res.status(status).json({ error: e.message || 'Invalid request.' });
+  });
+
   const port = Number(process.env['PORT']) || 3000;
   server.listen(port, '0.0.0.0', () => {
     console.log(`VornRoom server listening on http://0.0.0.0:${port}`);
