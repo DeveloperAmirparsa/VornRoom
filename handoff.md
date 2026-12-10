@@ -237,10 +237,33 @@ Defined in `.env.example` (never hardcode secrets or expose keys to browser):
 
 ---
 
-## 13. Known MVP Limitations & Production Roadmap
+## 13. Security Hardening, MP4 Pipeline, Room E2EE & Railway.com Deployment
+
+### MP4 Recording Pipeline (`src/server/security.ts`, `src/server/routes.ts`)
+- LiveRoom prefers MP4 `MediaRecorder` codecs where supported and uploads recordings to `POST /api/rooms/:sessionId/recording/stop`.
+- On the server, `transcodeVideoBufferToMp4()` invokes `ffmpeg` via `execFile` (`FFMPEG_PATH` -> `/usr/bin/ffmpeg` -> `ffmpeg-static` -> `ffmpeg`) with `-c:v libx264 -pix_fmt yuv420p -c:a aac -movflags +faststart` (or fast remux if input already carries `ftyp` MP4 headers) so **every archived recording is saved and downloaded as `.mp4` (`video/mp4`)**.
+
+### Client-Side AES-256-GCM Room E2EE (`src/lib/roomCrypto.ts`, `src/components/LiveRoom.tsx`)
+- Inside `LiveRoom`, clicking the header lock badge opens the **Session Security & Encryption** modal showing WebRTC DTLS-SRTP media encryption status and a deterministic **6-character SAS verification code**.
+- Setting a shared room E2EE passphrase derives an **AES-256-GCM** key (`PBKDF2-SHA256`, 100k iterations, scoped to `sessionId`) that encrypts chat payloads (`e2ee:v1:<iv>:<ciphertext>`) before sending over WebSocket and attaches **WebRTC Insertable Streams / `RTCRtpScriptTransform`** frame cipher transforms where supported by the browser.
+
+### Custom 404 Page (`src/components/NotFoundPage.tsx`, `src/App.tsx`)
+- Unknown SPA paths and invalid `/room/` routes render `NotFoundPage` in the Violet Dusk frosted-glass layout; unknown `/api/*` paths return structured JSON `404 { error: 'API endpoint not found' }`.
+
+### Railway.com Production Setup
+- **`railway.json` & `nixpacks.toml`**: Provisions Node.js 22 + `ffmpeg`, runs `npm run build`, executes `npx drizzle-kit push --force` on `preDeployCommand`, starts via `npm run start` (`tsx server.ts`), and probes `/api/health`.
+- **`src/db/index.ts` & `drizzle.config.ts`**: Automatically reads `DATABASE_URL` (with smart TLS: off for `localhost`/`.railway.internal`, `{ rejectUnauthorized: false }` for external URLs) and remains compatible with `SQL_*` Cloud SQL env vars.
+- **Railway Checklist:**
+  1. Attach a Railway **PostgreSQL** service (`DATABASE_URL` is injected automatically).
+  2. Set `NODE_ENV=production`, `ROOM_TOKEN_SECRET` (32+ chars), `WEBHOOK_SIGNING_SECRET` (32+ chars), `GEMINI_API_KEY`, and `APP_URL=https://<your-app>.up.railway.app`.
+  3. Add `<your-app>.up.railway.app` to **Firebase Console → Authentication → Settings → Authorized domains** so Google OAuth sign-in succeeds in production.
+  4. Attach a persistent **Railway Volume** mounted at `/app/storage` if uploaded assets and MP4 recordings should persist across redeployments (or swap `./storage` helpers for S3/R2).
+
+---
+
+## 14. Known MVP Limitations & Scale Roadmap
 
 1. **WebRTC SFU Scaling:** Current video/audio uses a peer-to-peer mesh (`RTCPeerConnection` per peer in `LiveRoom.tsx`) with Google public STUN only. For >10 simultaneous active cameras or users behind symmetric NATs/corporate firewalls, replace P2P signaling with an SFU (**LiveKit** or **mediasoup**) and configure a dedicated **coturn** TURN server.
-2. **Real Payment Gateway:** Billing uses `/billing/checkout-sandbox` and `/billing/verify-sandbox` in Toman. Integrate **Zarinpal**, **IdPay**, or **PayPing** server-side authority/verify callbacks for live production payments.
-3. **Object Storage:** Uploaded slides, logos, and WebM recordings currently write to local `./storage`. Swap `STORAGE_ROOT` helpers in `src/server/security.ts` & `routes.ts` for S3-compatible object storage (e.g., **Cloudflare R2**, **ArvanCloud Object Storage**, or **GCS**).
-4. **Async Job Queue:** Outbound webhooks (`routes.ts`) and Gemini transcription/analysis currently run inline during the HTTP request. Offload retries and heavy audio transcription to a durable queue (**BullMQ / Redis** or **Cloud Tasks**).
-5. **E2E Verification Coverage:** Verify multi-tab WebRTC/whiteboard sync, CSV/XLSX attendance exports, and mobile drawer layouts in Playwright/browser tests after infra upgrades.
+2. **Real Payment Gateway:** Billing and webinar ticketing use sandbox verification in Toman. Integrate **Zarinpal**, **IdPay**, or **PayPing** server-side authority/verify callbacks for live production payments.
+3. **Async Job Queue:** Outbound webhooks (`routes.ts`) and Gemini transcription/analysis currently run inline during the HTTP request. Offload retries and heavy audio transcription to a durable queue (**BullMQ / Redis**).
+

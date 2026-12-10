@@ -61,7 +61,7 @@ export async function ensureBaselinePlans() {
             slug: 'institute',
             nameFa: 'آموزشگاه و سازمان',
             nameEn: 'Training Institute',
-            targetFa: 'مناسب آموزشگاه‌ها، بلیت‌فروشی وبینار و تیم‌های چندمدرسی',
+            targetFa: 'مناسب آموزشگاه‌ها، بلیط‌فروشی وبینار و تیم‌های چندمدرسی',
             targetEn: 'For training institutes with ticketing, custom RBAC, and API integrations',
             monthlyToman: 1490000,
             annualToman: 14304000,
@@ -89,7 +89,7 @@ export async function ensureBaselinePlans() {
       await db
         .update(plans)
         .set({
-          targetFa: 'مناسب آموزشگاه‌ها، بلیت‌فروشی وبینار و تیم‌های چندمدرسی',
+          targetFa: 'مناسب آموزشگاه‌ها، بلیط‌فروشی وبینار و تیم‌های چندمدرسی',
           targetEn: 'For training institutes with ticketing, custom RBAC, and API integrations',
           maxParticipants: 1000,
           maxMembers: 150,

@@ -82,7 +82,7 @@ const HELP_ARTICLES = [
     categoryEn: 'Billing',
     titleFa: 'تفاوت پلن رایگان و حرفه‌ای',
     titleEn: 'Free vs. paid entitlements in Toman',
-    bodyFa: 'پلن پایه تا ۲۵ نفر رایگان است. پلن‌های حرفه‌ای و آموزشگاه ظرفیت بالاتر، ضبط، گروه‌بندی و بلیت‌فروشی وبینار دارند.',
+    bodyFa: 'پلن پایه تا ۲۵ نفر رایگان است. پلن‌های حرفه‌ای و آموزشگاه ظرفیت بالاتر، ضبط، گروه‌بندی و بلیط‌فروشی وبینار دارند.',
     bodyEn: 'Free supports up to 25 seats. Paid plans unlock higher capacity, recording, breakouts, webinar ticketing, and AI credits.',
   },
   {
@@ -355,7 +355,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
       const resp = await fetch(`/api/public/tickets/${encodeURIComponent(code)}`);
       const d = await resp.json();
       if (!resp.ok || !d.ticketPass) {
-        setLookupError(d.error || (isFa ? 'بلیت پیدا نشد.' : 'Ticket not found.'));
+        setLookupError(d.error || (isFa ? 'بلیط پیدا نشد.' : 'Ticket not found.'));
         return;
       }
       setCheckoutWebinar(null);
@@ -367,7 +367,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
       });
       setCheckoutStep('ticket');
     } catch {
-      setLookupError(isFa ? 'بررسی بلیت با خطا مواجه شد.' : 'Unable to lookup ticket.');
+      setLookupError(isFa ? 'بررسی بلیط با خطا مواجه شد.' : 'Unable to lookup ticket.');
     } finally {
       setLookingUp(false);
     }
@@ -510,14 +510,14 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
             className="lg:col-span-6 flex flex-col justify-center space-y-5"
           >
             <div className="text-sm font-semibold text-[#935073] dark:text-[#F6DBC0]">
-              {isFa ? 'وبینار و فروش بلیت به تومان' : 'Webinars & Toman Ticketing'}
+              {isFa ? 'وبینار و فروش بلیط به تومان' : 'Webinars & Toman Ticketing'}
             </div>
             <h1 className="text-3xl sm:text-5xl font-bold leading-tight text-balance">
-              {isFa ? 'ثبت‌نام، فروش بلیت و برگزاری وبینار زنده' : 'Register, ticket in Toman, and host live webinars'}
+              {isFa ? 'ثبت‌نام، فروش بلیط و برگزاری وبینار زنده' : 'Register, ticket in Toman, and host live webinars'}
             </h1>
             <p className="text-base text-[var(--fv-muted)] leading-relaxed">
               {isFa
-                ? 'آموزشگاه‌ها بلیت‌های پولی به تومان یا رایگان تعریف می‌کنند و شرکت‌کنندگان با کد اختصاصی وارد وبینار می‌شوند.'
+                ? 'آموزشگاه‌ها بلیط‌های پولی به تومان یا رایگان تعریف می‌کنند و شرکت‌کنندگان با کد اختصاصی وارد وبینار می‌شوند.'
                 : 'Institutes issue free or Toman-priced ticket tiers with promo codes and instant room passes.'}
             </p>
             <div className="flex flex-wrap gap-3">
@@ -528,7 +528,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
                 onClick={startAction}
                 className="h-12 px-6 rounded-[14px] vd-btn-primary font-semibold inline-flex items-center gap-2 cursor-pointer"
               >
-                <span>{isFa ? 'ساخت وبینار و فروش بلیت' : 'Host & Sell Tickets'}</span>
+                <span>{isFa ? 'ساخت وبینار و فروش بلیط' : 'Host & Sell Tickets'}</span>
                 <DirArrow className="w-4 h-4" />
               </motion.button>
             </div>
@@ -564,11 +564,11 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
             </span>
             <div>
               <h2 className="text-sm sm:text-base font-bold">
-                {isFa ? 'پیگیری و ورود با کد بلیت' : 'Ticket Pass Lookup'}
+                {isFa ? 'پیگیری و ورود با کد بلیط' : 'Ticket Pass Lookup'}
               </h2>
               <p className="text-xs text-[var(--fv-muted)]">
                 {isFa
-                  ? 'قبلاً بلیت گرفته‌اید؟ کد VR خود را وارد کنید تا کارت ورود نمایش داده شود.'
+                  ? 'قبلاً بلیط گرفته‌اید؟ کد VR خود را وارد کنید تا کارت ورود نمایش داده شود.'
                   : 'Already registered? Enter your VR ticket code to view your pass and join.'}
               </p>
             </div>
@@ -588,7 +588,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
               disabled={lookingUp}
               className="h-11 px-5 rounded-[12px] vd-btn-primary text-xs sm:text-sm font-semibold cursor-pointer disabled:opacity-60 whitespace-nowrap"
             >
-              {lookingUp ? (isFa ? 'در حال بررسی...' : 'Checking...') : isFa ? 'نمایش بلیت' : 'Find Ticket'}
+              {lookingUp ? (isFa ? 'در حال بررسی...' : 'Checking...') : isFa ? 'نمایش بلیط' : 'Find Ticket'}
             </button>
           </div>
           {lookupError && <div className="text-xs text-rose-500 font-medium">{lookupError}</div>}
@@ -602,7 +602,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
                 {isFa ? 'وبینارها و کارگاه‌های در حال ثبت‌نام' : 'Open Webinars & Ticketed Workshops'}
               </h2>
               <p className="text-sm text-[var(--fv-muted)]">
-                {isFa ? 'ثبت‌نام سریع، اعمال کد تخفیف و صدور آنی بلیت ورود.' : 'Instant registration, promo discounts, and immediate pass issuance.'}
+                {isFa ? 'ثبت‌نام سریع، اعمال کد تخفیف و صدور آنی بلیط ورود.' : 'Instant registration, promo discounts, and immediate pass issuance.'}
               </p>
             </div>
           </div>
@@ -621,7 +621,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
               </h3>
               <p className="text-sm text-[var(--fv-muted)] max-w-md mx-auto">
                 {isFa
-                  ? 'اگر آموزشگاه یا مدرس هستید، از داشبورد یک جلسه بسازید و گزینه «ثبت‌نام عمومی و فروش بلیت» را فعال کنید.'
+                  ? 'اگر آموزشگاه یا مدرس هستید، از داشبورد یک جلسه بسازید و گزینه «ثبت‌نام عمومی و فروش بلیط» را فعال کنید.'
                   : 'Create a session from your dashboard and turn on Public Registration & Ticketing to list it here.'}
               </p>
               <button
@@ -709,10 +709,10 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
                       <span>
                         {w.tickets.length === 0
                           ? isFa
-                            ? 'بلیت تعریف نشده'
+                            ? 'بلیط تعریف نشده'
                             : 'No Tickets Yet'
                           : isFa
-                            ? 'ثبت‌نام و دریافت بلیت'
+                            ? 'ثبت‌نام و دریافت بلیط'
                             : 'Register & Get Ticket'}
                       </span>
                     </motion.button>
@@ -761,7 +761,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
                 animate={{ opacity: 1, scale: 1, y: 0 }}
                 exit={{ opacity: 0, scale: 0.94, y: 14 }}
                 transition={{ type: 'spring', stiffness: 360, damping: 28 }}
-                className="fv-glass w-full max-w-xl rounded-[26px] p-6 sm:p-7 space-y-5 max-h-[92vh] overflow-y-auto"
+                className="fv-glass w-full max-w-xl rounded-[26px] p-5 sm:p-7 space-y-5 max-h-[90dvh] overflow-y-auto"
               >
                 <div className="flex items-start justify-between gap-3">
                   <div>
@@ -793,7 +793,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
                 {checkoutStep === 'details' && checkoutWebinar && (
                   <form onSubmit={submitWebinarRegistration} className="space-y-4">
                     <div className="space-y-2">
-                      <label className="text-xs font-semibold">{isFa ? 'انتخاب نوع بلیت' : 'Select Ticket Tier'}</label>
+                      <label className="text-xs font-semibold">{isFa ? 'انتخاب نوع بلیط' : 'Select Ticket Tier'}</label>
                       <div className="space-y-2">
                         {checkoutWebinar.tickets.map((tk) => {
                           const selected = tk.id === selectedTicketId;
@@ -877,7 +877,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
                             setRegQty(Math.min(10, Math.max(1, Number(e.target.value) || 1)));
                             setPromoSummary(null);
                           }}
-                          title={isFa ? 'تعداد بلیت' : 'Quantity'}
+                          title={isFa ? 'تعداد بلیط' : 'Quantity'}
                           className="w-16 h-10 px-2 rounded-[10px] vd-surface-input text-xs font-mono-tabular text-center"
                         />
                       </div>
@@ -934,7 +934,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
                           : 'Processing...'
                         : effectiveTotal === 0
                           ? isFa
-                            ? 'ثبت‌نام رایگان و دریافت بلیت'
+                            ? 'ثبت‌نام رایگان و دریافت بلیط'
                             : 'Complete Free Registration'
                           : isFa
                             ? 'انتقال به درگاه پرداخت (تومان)'
@@ -985,7 +985,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
                       <div className="flex items-center justify-between gap-2">
                         <div className="inline-flex items-center gap-2 text-emerald-600 dark:text-emerald-300 text-sm font-bold">
                           <CheckCircle2 className="w-5 h-5" />
-                          <span>{isFa ? 'بلیت شما صادر شد' : 'Your Ticket Pass Is Ready'}</span>
+                          <span>{isFa ? 'بلیط شما صادر شد' : 'Your Ticket Pass Is Ready'}</span>
                         </div>
                         <span className="text-xs font-mono-tabular px-2.5 py-1 rounded-[8px] fv-glass">
                           {issuedPass.registration.paymentStatus === 'free'
@@ -998,7 +998,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
 
                       <div className="p-4 rounded-[14px] fv-glass flex items-center justify-between gap-3">
                         <div>
-                          <div className="text-[11px] text-[var(--fv-muted)]">{isFa ? 'کد ورود اختصاصی بلیت' : 'Unique Ticket Code'}</div>
+                          <div className="text-[11px] text-[var(--fv-muted)]">{isFa ? 'کد ورود اختصاصی بلیط' : 'Unique Ticket Code'}</div>
                           <div dir="ltr" className="text-xl font-bold font-mono-tabular tracking-wider">
                             {issuedPass.registration.ticketCode}
                           </div>
@@ -1456,7 +1456,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
           >
             <div className="inline-flex items-center gap-2.5 text-sm font-semibold text-[#935073] dark:text-[#F6DBC0]">
               <VornLogoIcon size="xs" />
-              <span>{isFa ? 'کلاس آنلاین، وبینار و فروش بلیت' : 'Live Learning & Webinar Ticketing'}</span>
+              <span>{isFa ? 'کلاس آنلاین، وبینار و فروش بلیط' : 'Live Learning & Webinar Ticketing'}</span>
             </div>
             <h1 className="text-4xl sm:text-5xl font-bold leading-[1.2] text-balance tracking-tight">
               {isFa ? 'کلاس و وبینار آنلاین در چند ثانیه' : 'Launch live classes and webinars in seconds'}

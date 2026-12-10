@@ -5,7 +5,7 @@ import type { Express, NextFunction, Request, Response } from 'express';
 import multer from 'multer';
 import ExcelJS from 'exceljs';
 import { and, desc, eq, ilike, isNull, sql } from 'drizzle-orm';
-import { db } from '../db/index.ts';
+import { db, dbPool } from '../db/index.ts';
 import {
   aiArtifacts,
   apiKeys,
@@ -43,16 +43,19 @@ import { CAPABILITIES, ROOM_TOOL_REGISTRY, type SessionTemplate } from '../share
 import { analyzeSessionWithGemini, transcribeAudioWithGemini } from './gemini.ts';
 import { createOrganizationWithDefaults, ensureBaselinePlans, syncFirebaseUser } from './seed.ts';
 import {
+  assertSafeWebhookUrl,
   detectAllowedMimeFromBuffer,
   dispatchWebhookEvent,
   ensureStorageDir,
   hashApiKey,
   hashSecret,
+  isUuidString,
   rateLimit,
   recordAuditEvent,
   resolveSafeStoragePath,
   signDownloadToken,
   signRoomToken,
+  transcodeVideoBufferToMp4,
   verifyDownloadToken,
   verifyRoomToken,
   verifySecret,
@@ -68,6 +71,11 @@ import {
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 25 * 1024 * 1024 },
+});
+
+const recordingUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 100 * 1024 * 1024 },
 });
 
 interface RoomAuthedRequest extends Request {
@@ -242,6 +250,17 @@ async function computeSessionAttendance(organizationId: string, sessionId: strin
 }
 
 export function registerRoutes(app: Express) {
+  // Healthcheck for Railway / Kubernetes / Uptime monitors
+  app.get('/api/health', async (_req, res) => {
+    try {
+      await dbPool.query('SELECT 1');
+      res.json({ ok: true, service: 'vornroom', db: 'connected', timestamp: new Date().toISOString() });
+    } catch (error) {
+      console.error('Healthcheck DB failure:', error);
+      res.status(503).json({ ok: false, service: 'vornroom', db: 'error' });
+    }
+  });
+
   // Public endpoints
   app.get('/api/public/plans', async (_req, res) => {
     try {
@@ -1064,7 +1083,7 @@ export function registerRoutes(app: Express) {
         .returning();
 
       if (publicRegistrationEnabled) {
-        const initTitleFa = String(req.body?.initialTicketTitleFa || '').trim() || 'بلیت شرکت در وبینار';
+        const initTitleFa = String(req.body?.initialTicketTitleFa || '').trim() || 'بلیط شرکت در وبینار';
         const initTitleEn = String(req.body?.initialTicketTitleEn || '').trim() || 'General Admission';
         const initPrice = Math.max(0, Math.round(Number(req.body?.initialTicketPriceToman || 0)));
         const initCapRaw = req.body?.initialTicketCapacity ? Math.max(1, Number(req.body.initialTicketCapacity)) : null;
@@ -1188,6 +1207,14 @@ export function registerRoutes(app: Express) {
       const access = await getOrgAccess(user.id, req.params['orgId']);
       if (!access || !hasCap(access.role.capabilities, CAPABILITIES.SESSION_MANAGE)) {
         res.status(403).json({ error: 'Forbidden' });
+        return;
+      }
+      const [sessionRow] = await db
+        .select({ id: sessions.id })
+        .from(sessions)
+        .where(and(eq(sessions.id, req.params['sessionId']), eq(sessions.organizationId, access.org.id)));
+      if (!sessionRow) {
+        res.status(404).json({ error: 'Session not found' });
         return;
       }
       const channel = ['link', 'email', 'sms', 'public_registration'].includes(req.body?.channel)
@@ -1354,7 +1381,7 @@ export function registerRoutes(app: Express) {
             ),
           );
         if (!reg || (reg.paymentStatus !== 'paid' && reg.paymentStatus !== 'free')) {
-          res.status(403).json({ error: 'کد بلیت نامعتبر است یا پرداخت آن تایید نشده است.' });
+          res.status(403).json({ error: 'کد بلیط نامعتبر است یا پرداخت آن تایید نشده است.' });
           return;
         }
         validRegistration = reg;
@@ -1398,7 +1425,7 @@ export function registerRoutes(app: Express) {
           }
           if (!invited && access) invited = true;
           if (!invited) {
-            res.status(403).json({ error: 'برای ورود به این جلسه کد دعوت یا بلیت معتبر لازم است.' });
+            res.status(403).json({ error: 'برای ورود به این جلسه کد دعوت یا بلیط معتبر لازم است.' });
             return;
           }
         }
@@ -1858,6 +1885,8 @@ export function registerRoutes(app: Express) {
           return;
         }
         res.setHeader('Content-Type', asset.mimeType);
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Content-Security-Policy', 'sandbox');
         res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(asset.filename)}"`);
         res.sendFile(full);
         return;
@@ -1876,8 +1905,11 @@ export function registerRoutes(app: Express) {
         res.status(404).end();
         return;
       }
-      res.setHeader('Content-Type', rec.mimeType);
-      res.setHeader('Content-Disposition', `attachment; filename="recording-${rec.id}.webm"`);
+      const isMp4 = rec.mimeType.includes('mp4') || rec.storageKey.toLowerCase().endsWith('.mp4');
+      const ext = isMp4 ? 'mp4' : 'webm';
+      res.setHeader('Content-Type', isMp4 ? 'video/mp4' : rec.mimeType);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Disposition', `attachment; filename="recording-${rec.id}.${ext}"`);
       res.sendFile(full);
     } catch (error) {
       console.error('Download handler error:', error);
@@ -2120,6 +2152,16 @@ export function registerRoutes(app: Express) {
         res.status(403).json({ error: 'Forbidden' });
         return;
       }
+      if (breakoutRoomId) {
+        const [targetRoom] = await db
+          .select({ id: breakoutRooms.id })
+          .from(breakoutRooms)
+          .where(and(eq(breakoutRooms.id, breakoutRoomId), eq(breakoutRooms.sessionId, roomUser.sessionId)));
+        if (!targetRoom) {
+          res.status(404).json({ error: 'Breakout room not found in this session' });
+          return;
+        }
+      }
       await db
         .update(sessionParticipants)
         .set({ breakoutRoomId })
@@ -2224,6 +2266,7 @@ export function registerRoutes(app: Express) {
           sessionId: roomUser.sessionId,
           startedByUserId: sessionRow.hostUserId,
           captureMode: String(req.body?.captureMode || 'stage_audio_video'),
+          mimeType: 'video/mp4',
           status: 'recording',
           retentionUntil,
         })
@@ -2240,11 +2283,19 @@ export function registerRoutes(app: Express) {
   app.post(
     '/api/rooms/:sessionId/recording/stop',
     requireRoomToken,
-    upload.single('media'),
+    recordingUpload.single('media'),
     async (req: RoomAuthedRequest, res) => {
       try {
         const roomUser = req.roomUser!;
+        if (roomUser.role !== 'host' && !roomUser.capabilities.includes(CAPABILITIES.RECORDING_START_STOP)) {
+          res.status(403).json({ error: 'Forbidden' });
+          return;
+        }
         const recordingId = String(req.body?.recordingId || '');
+        if (!isUuidString(recordingId)) {
+          res.status(400).json({ error: 'Invalid recordingId' });
+          return;
+        }
         const durationSeconds = Math.max(1, Number(req.body?.durationSeconds || 1));
 
         const [rec] = await db
@@ -2271,18 +2322,19 @@ export function registerRoutes(app: Express) {
         }
 
         ensureStorageDir('recordings');
-        const storageKey = path.join('recordings', `${rec.id}.webm`);
-        const fullPath = resolveSafeStoragePath(storageKey);
-        fs.writeFileSync(fullPath, req.file.buffer);
+        const storageKey = path.join('recordings', `${rec.id}.mp4`);
+        const fullMp4Path = resolveSafeStoragePath(storageKey);
+
+        const { sizeBytes } = await transcodeVideoBufferToMp4(req.file.buffer, rec.id, fullMp4Path);
 
         const [ready] = await db
           .update(recordings)
           .set({
             status: 'ready',
             storageKey,
-            mimeType: req.file.mimetype || 'video/webm',
+            mimeType: 'video/mp4',
             durationSeconds,
-            sizeBytes: req.file.size,
+            sizeBytes,
           })
           .where(eq(recordings.id, rec.id))
           .returning();
@@ -2292,12 +2344,13 @@ export function registerRoutes(app: Express) {
           recordingId: ready.id,
           sessionId: ready.sessionId,
           durationSeconds: ready.durationSeconds,
+          mimeType: 'video/mp4',
         });
 
         res.json({ recording: ready });
       } catch (error) {
         console.error('Stop recording error:', error);
-        res.status(500).json({ error: 'Failed to finalize recording.' });
+        res.status(500).json({ error: 'Failed to finalize MP4 recording.' });
       }
     },
   );
@@ -2693,6 +2746,14 @@ export function registerRoutes(app: Express) {
         res.status(403).json({ error: 'Forbidden' });
         return;
       }
+      const [sessionRow] = await db
+        .select({ id: sessions.id })
+        .from(sessions)
+        .where(and(eq(sessions.id, req.params['sessionId']), eq(sessions.organizationId, access.org.id)));
+      if (!sessionRow) {
+        res.status(404).json({ error: 'Session not found' });
+        return;
+      }
       const participantKey = String(req.body?.participantKey || '');
       const deltaMinutes = Number(req.body?.deltaMinutes || 0);
       const reason = String(req.body?.reason || '').trim().slice(0, 300);
@@ -3036,9 +3097,14 @@ export function registerRoutes(app: Express) {
         res.status(403).json({ error: 'Forbidden' });
         return;
       }
-      const url = String(req.body?.url || '').trim();
-      if (!url.startsWith('https://')) {
-        res.status(400).json({ error: 'Webhook URL must use HTTPS.' });
+      const rawUrl = String(req.body?.url || '').trim();
+      let safeUrl: URL;
+      try {
+        safeUrl = await assertSafeWebhookUrl(rawUrl);
+      } catch (urlErr: unknown) {
+        res.status(400).json({
+          error: urlErr instanceof Error ? urlErr.message : 'Webhook URL must be a valid public HTTPS endpoint.',
+        });
         return;
       }
       const events = Array.isArray(req.body?.events) ? req.body.events.map(String) : ['session.created', 'session.ended'];
@@ -3047,7 +3113,7 @@ export function registerRoutes(app: Express) {
         .insert(webhookEndpoints)
         .values({
           organizationId: access.org.id,
-          url,
+          url: safeUrl.toString(),
           secretHash: secret,
           events,
         })
@@ -3206,7 +3272,7 @@ export function registerRoutes(app: Express) {
 
       const enrichedRegs = regs.map((r) => ({
         ...r,
-        ticketTitleFa: ticketMap.get(r.ticketId)?.titleFa || 'بلیت',
+        ticketTitleFa: ticketMap.get(r.ticketId)?.titleFa || 'بلیط',
         ticketTitleEn: ticketMap.get(r.ticketId)?.titleEn || 'Ticket',
       }));
 
@@ -3283,7 +3349,7 @@ export function registerRoutes(app: Express) {
 
       const titleFa = String(req.body?.titleFa || '').trim().slice(0, 120);
       if (!titleFa) {
-        res.status(400).json({ error: 'عنوان بلیت الزامی است.' });
+        res.status(400).json({ error: 'عنوان بلیط الزامی است.' });
         return;
       }
       const titleEn = String(req.body?.titleEn || titleFa).trim().slice(0, 120);
@@ -3365,7 +3431,7 @@ export function registerRoutes(app: Express) {
         .from(webinarRegistrations)
         .where(eq(webinarRegistrations.ticketId, req.params['ticketId']));
       if (existingRegs.some((r) => r.paymentStatus === 'paid' || r.paymentStatus === 'free')) {
-        res.status(400).json({ error: 'این نوع بلیت دارای ثبت‌نام قطعی است و فقط می‌توانید آن را غیرفعال کنید.' });
+        res.status(400).json({ error: 'این نوع بلیط دارای ثبت‌نام قطعی است و فقط می‌توانید آن را غیرفعال کنید.' });
         return;
       }
       await db
@@ -3390,6 +3456,14 @@ export function registerRoutes(app: Express) {
       const access = await getOrgAccess(user.id, req.params['orgId']);
       if (!access || (!hasCap(access.role.capabilities, CAPABILITIES.SESSION_MANAGE) && !hasCap(access.role.capabilities, CAPABILITIES.SESSION_CREATE))) {
         res.status(403).json({ error: 'Forbidden' });
+        return;
+      }
+      const [sessionRow] = await db
+        .select({ id: sessions.id })
+        .from(sessions)
+        .where(and(eq(sessions.id, req.params['sessionId']), eq(sessions.organizationId, access.org.id)));
+      if (!sessionRow) {
+        res.status(404).json({ error: 'Session not found' });
         return;
       }
       const code = String(req.body?.code || '')
@@ -3624,12 +3698,12 @@ export function registerRoutes(app: Express) {
       .from(webinarTickets)
       .where(and(eq(webinarTickets.id, params.ticketId), eq(webinarTickets.sessionId, sessionRow.id)));
     if (!ticket || !ticket.isActive) {
-      return { error: 'بلیت انتخاب‌شده فعال نیست.', status: 404 as const };
+      return { error: 'بلیط انتخاب‌شده فعال نیست.', status: 404 as const };
     }
 
     const qty = Math.min(20, Math.max(1, Math.round(params.quantity || 1)));
     if (ticket.capacity !== null && ticket.soldCount + qty > ticket.capacity) {
-      return { error: 'ظرفیت این بلیت تکمیل شده است.', status: 409 as const };
+      return { error: 'ظرفیت این بلیط تکمیل شده است.', status: 409 as const };
     }
 
     const subtotalToman = ticket.priceToman * qty;
@@ -3907,7 +3981,7 @@ export function registerRoutes(app: Express) {
         .from(webinarRegistrations)
         .where(eq(webinarRegistrations.paymentRef, req.params['paymentRef']));
       if (!reg) {
-        res.status(404).json({ error: 'تراکنش بلیت یافت نشد.' });
+        res.status(404).json({ error: 'تراکنش بلیط یافت نشد.' });
         return;
       }
 
@@ -3931,7 +4005,7 @@ export function registerRoutes(app: Express) {
 
       const [ticket] = await db.select().from(webinarTickets).where(eq(webinarTickets.id, reg.ticketId));
       if (ticket && ticket.capacity !== null && ticket.soldCount + reg.quantity > ticket.capacity) {
-        res.status(409).json({ error: 'متأسفانه ظرفیت بلیت پیش از تایید پرداخت تکمیل شد.' });
+        res.status(409).json({ error: 'متأسفانه ظرفیت بلیط پیش از تایید پرداخت تکمیل شد.' });
         return;
       }
 
@@ -3972,7 +4046,7 @@ export function registerRoutes(app: Express) {
       res.json({
         registration: {
           ...updated,
-          ticketTitleFa: ticket?.titleFa || 'بلیت',
+          ticketTitleFa: ticket?.titleFa || 'بلیط',
           ticketTitleEn: ticket?.titleEn || 'Ticket',
         },
         joinUrl: `/room/${reg.sessionId}?ticket=${reg.ticketCode}`,
@@ -3995,7 +4069,7 @@ export function registerRoutes(app: Express) {
         .from(webinarRegistrations)
         .where(eq(webinarRegistrations.ticketCode, code));
       if (!reg) {
-        res.status(404).json({ error: 'بلیت با این کد پیدا نشد.' });
+        res.status(404).json({ error: 'بلیط با این کد پیدا نشد.' });
         return;
       }
       const [sessionRow] = await db.select().from(sessions).where(eq(sessions.id, reg.sessionId));
@@ -4006,7 +4080,7 @@ export function registerRoutes(app: Express) {
         ticketPass: {
           registration: {
             ...reg,
-            ticketTitleFa: ticket?.titleFa || 'بلیت',
+            ticketTitleFa: ticket?.titleFa || 'بلیط',
             ticketTitleEn: ticket?.titleEn || 'Ticket',
           },
           webinarTitle: sessionRow?.title || '',

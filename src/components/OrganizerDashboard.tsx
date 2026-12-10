@@ -343,7 +343,7 @@ export const OrganizerDashboard: React.FC = () => {
   const handleCopyPublicRegLink = (sessionId: string) => {
     const url = `${window.location.origin}/webinars?event=${sessionId}`;
     navigator.clipboard.writeText(url).catch(() => {});
-    setNotice(isFa ? 'لینک صفحه ثبت‌نام و فروش بلیت کپی شد.' : 'Public webinar registration link copied.');
+    setNotice(isFa ? 'لینک صفحه ثبت‌نام و فروش بلیط کپی شد.' : 'Public webinar registration link copied.');
     setTimeout(() => setNotice(null), 3000);
   };
 
@@ -745,7 +745,7 @@ export const OrganizerDashboard: React.FC = () => {
   const checklistDoneCount = ['firstRoom', 'copyLink', 'deviceCheck', 'moderationCheck'].filter((k) => checklist[k]).length;
 
   return (
-    <div className="relative min-h-screen flex bg-[var(--fv-canvas)] text-[var(--fv-ink)] overflow-x-clip">
+    <div className="relative min-h-[100dvh] flex bg-[var(--fv-canvas)] text-[var(--fv-ink)] overflow-x-clip">
       {/* Ambient Violet Dusk Orbs */}
       <div className="pointer-events-none fixed inset-0 overflow-hidden z-0" aria-hidden="true">
         <div
@@ -1087,7 +1087,7 @@ export const OrganizerDashboard: React.FC = () => {
                               <div className="text-xs text-[var(--fv-muted)] font-mono-tabular mt-0.5">
                                 {s.id.slice(0, 8)} · {formatNumber(s.participantCount ?? 0, locale)} / {formatNumber(s.maxParticipants, locale)}
                                 {(s.registrationCount ?? 0) > 0 &&
-                                  ` · ${formatNumber(s.registrationCount ?? 0, locale)} ${isFa ? 'بلیت' : 'tickets'}`}
+                                  ` · ${formatNumber(s.registrationCount ?? 0, locale)} ${isFa ? 'بلیط' : 'tickets'}`}
                               </div>
                             </td>
                             <td className="p-4 text-xs">
@@ -1143,7 +1143,7 @@ export const OrganizerDashboard: React.FC = () => {
                                   className="h-8 px-2.5 rounded-[9px] fv-glass-blue text-xs inline-flex items-center gap-1 cursor-pointer"
                                 >
                                   <Ticket className="w-3.5 h-3.5 text-[#935073] dark:text-[#F6DBC0]" />
-                                  <span>{isFa ? 'بلیت و ثبت‌نام' : 'Tickets'}</span>
+                                  <span>{isFa ? 'بلیط و ثبت‌نام' : 'Tickets'}</span>
                                 </button>
                                 {s.status === 'active' && s.publicRegistrationEnabled && (
                                   <button
@@ -1612,14 +1612,15 @@ export const OrganizerDashboard: React.FC = () => {
                                     if (d.url) {
                                       const a = document.createElement('a');
                                       a.href = d.url;
-                                      a.download = `recording-${rec.id}.webm`;
+                                      const ext = rec.mimeType === 'video/webm' ? 'webm' : 'mp4';
+                                      a.download = `recording-${rec.id}.${ext}`;
                                       a.click();
                                     }
                                   }}
                                   className="h-9 px-3 rounded-[9px] vd-btn-primary text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
                                 >
                                   <Download className="w-3.5 h-3.5" />
-                                  <span>{isFa ? 'دانلود' : 'Download'}</span>
+                                  <span>{isFa ? 'دانلود MP4' : 'Download MP4'}</span>
                                 </button>
                               )}
                               <button
@@ -1936,7 +1937,7 @@ export const OrganizerDashboard: React.FC = () => {
               exit={{ opacity: 0, scale: 0.94, y: 12 }}
               transition={{ type: 'spring', stiffness: 360, damping: 28 }}
               onSubmit={handleCreateSession}
-              className="fv-glass w-full max-w-lg rounded-[26px] p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+              className="fv-glass w-full max-w-lg rounded-[26px] p-5 sm:p-6 space-y-4 max-h-[90dvh] overflow-y-auto"
             >
               <div className="flex items-center justify-between">
                 <h2 className="text-xl font-bold">{t.startSession}</h2>
@@ -2044,14 +2045,14 @@ export const OrganizerDashboard: React.FC = () => {
               <div className="p-3.5 rounded-[14px] fv-glass-blue space-y-2.5 text-xs">
                 <label className="flex items-center gap-2 font-semibold cursor-pointer">
                   <input type="checkbox" checked={newPublicReg} onChange={(e) => setNewPublicReg(e.target.checked)} />
-                  <span>{isFa ? 'ثبت‌نام عمومی و فروش بلیت وبینار (تومان)' : 'Enable Public Webinar Registration & Toman Ticketing'}</span>
+                  <span>{isFa ? 'ثبت‌نام عمومی و فروش بلیط وبینار (تومان)' : 'Enable Public Webinar Registration & Toman Ticketing'}</span>
                 </label>
                 {newPublicReg && (
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
                     <input
                       value={initTicketTitle}
                       onChange={(e) => setInitTicketTitle(e.target.value)}
-                      placeholder={isFa ? 'عنوان بلیت (مثلاً عادی)' : 'Ticket tier title'}
+                      placeholder={isFa ? 'عنوان بلیط (مثلاً عادی)' : 'Ticket tier title'}
                       className="h-9 px-3 rounded-[9px] vd-surface-input text-xs"
                     />
                     <input
@@ -2068,7 +2069,7 @@ export const OrganizerDashboard: React.FC = () => {
                       min={1}
                       value={initTicketCapacity}
                       onChange={(e) => setInitTicketCapacity(e.target.value)}
-                      placeholder={isFa ? 'ظرفیت بلیت (اختیاری)' : 'Tier cap (opt.)'}
+                      placeholder={isFa ? 'ظرفیت بلیط (اختیاری)' : 'Tier cap (opt.)'}
                       className="h-9 px-3 rounded-[9px] vd-surface-input text-xs font-mono-tabular"
                     />
                   </div>
@@ -2301,7 +2302,7 @@ export const OrganizerDashboard: React.FC = () => {
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 16 }}
               transition={{ type: 'spring', stiffness: 360, damping: 28 }}
-              className="fv-glass w-full max-w-4xl rounded-[26px] p-5 sm:p-7 space-y-5 max-h-[92vh] overflow-y-auto"
+              className="fv-glass w-full max-w-4xl rounded-[26px] p-4 sm:p-7 space-y-5 max-h-[92dvh] overflow-y-auto"
             >
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--fv-border)] pb-4">
                 <div className="flex items-center gap-2.5 min-w-0">
@@ -2310,10 +2311,10 @@ export const OrganizerDashboard: React.FC = () => {
                   </span>
                   <div className="min-w-0">
                     <h3 className="text-base sm:text-lg font-bold truncate">
-                      {ticketingData?.session.title || (isFa ? 'مدیریت بلیت و ثبت‌نام' : 'Webinar Ticketing')}
+                      {ticketingData?.session.title || (isFa ? 'مدیریت بلیط و ثبت‌نام' : 'Webinar Ticketing')}
                     </h3>
                     <p className="text-xs text-[var(--fv-muted)]">
-                      {isFa ? 'تعریف بلیت به تومان، کد تخفیف و لیست شرکت‌کنندگان' : 'Toman ticket tiers, promo coupons & attendee check-in'}
+                      {isFa ? 'تعریف بلیط به تومان، کد تخفیف و لیست شرکت‌کنندگان' : 'Toman ticket tiers, promo coupons & attendee check-in'}
                     </p>
                   </div>
                 </div>
@@ -2349,7 +2350,7 @@ export const OrganizerDashboard: React.FC = () => {
 
               {ticketingLoading || !ticketingData ? (
                 <div className="py-12 text-center text-sm text-[var(--fv-muted)]">
-                  {isFa ? 'در حال بارگذاری اطلاعات بلیت‌ها...' : 'Loading ticketing workspace...'}
+                  {isFa ? 'در حال بارگذاری اطلاعات بلیط‌ها...' : 'Loading ticketing workspace...'}
                 </div>
               ) : (
                 <div className="space-y-6">
@@ -2362,7 +2363,7 @@ export const OrganizerDashboard: React.FC = () => {
                       </div>
                     </div>
                     <div className="p-3.5 rounded-[14px] fv-glass-blue space-y-1">
-                      <div className="text-[11px] text-[var(--fv-muted)]">{isFa ? 'بلیت‌های صادرشده' : 'Issued Tickets'}</div>
+                      <div className="text-[11px] text-[var(--fv-muted)]">{isFa ? 'بلیط‌های صادرشده' : 'Issued Tickets'}</div>
                       <div className="text-sm sm:text-base font-bold font-mono-tabular">
                         {formatNumber(ticketingData.stats.soldTickets, locale)}
                       </div>
@@ -2404,7 +2405,7 @@ export const OrganizerDashboard: React.FC = () => {
                     <div className="p-4 rounded-[18px] fv-glass-blue space-y-3">
                       <h4 className="text-sm font-bold flex items-center gap-2">
                         <Ticket className="w-4 h-4 text-[#935073] dark:text-[#F6DBC0]" />
-                        <span>{isFa ? 'انواع بلیت (تومان)' : 'Ticket Tiers (Toman)'}</span>
+                        <span>{isFa ? 'انواع بلیط (تومان)' : 'Ticket Tiers (Toman)'}</span>
                       </h4>
 
                       <form onSubmit={handleCreateTicketTier} className="space-y-2 border-b border-[var(--fv-border)] pb-3">
@@ -2413,7 +2414,7 @@ export const OrganizerDashboard: React.FC = () => {
                             required
                             value={tkTitleFa}
                             onChange={(e) => setTkTitleFa(e.target.value)}
-                            placeholder={isFa ? 'عنوان (مثلاً بلیت VIP)' : 'Tier title (e.g. VIP)'}
+                            placeholder={isFa ? 'عنوان (مثلاً بلیط VIP)' : 'Tier title (e.g. VIP)'}
                             className="h-9 px-3 rounded-[9px] vd-surface-input text-xs"
                           />
                           <input
@@ -2454,7 +2455,7 @@ export const OrganizerDashboard: React.FC = () => {
                       <div className="space-y-2 max-h-52 overflow-y-auto">
                         {ticketingData.tickets.length === 0 ? (
                           <div className="text-xs text-[var(--fv-muted)] py-2">
-                            {isFa ? 'هنوز بلیتی تعریف نشده. اولین بلیت را بالا اضافه کنید.' : 'No ticket tiers yet.'}
+                            {isFa ? 'هنوز بلیطی تعریف نشده. اولین بلیط را بالا اضافه کنید.' : 'No ticket tiers yet.'}
                           </div>
                         ) : (
                           ticketingData.tickets.map((tk) => (
@@ -2586,7 +2587,7 @@ export const OrganizerDashboard: React.FC = () => {
                       <input
                         value={regSearch}
                         onChange={(e) => setRegSearch(e.target.value)}
-                        placeholder={isFa ? 'جستجو با نام، موبایل یا کد بلیت...' : 'Search name, phone, ticket code...'}
+                        placeholder={isFa ? 'جستجو با نام، موبایل یا کد بلیط...' : 'Search name, phone, ticket code...'}
                         className="h-9 px-3 rounded-[9px] vd-surface-input text-xs w-full sm:w-64"
                       />
                     </div>
@@ -2596,7 +2597,7 @@ export const OrganizerDashboard: React.FC = () => {
                         <thead className="border-b border-[var(--fv-border)] text-[var(--fv-muted)]">
                           <tr>
                             <th className="p-2.5 text-start">{isFa ? 'شرکت‌کننده' : 'Attendee'}</th>
-                            <th className="p-2.5 text-start">{isFa ? 'بلیت' : 'Ticket'}</th>
+                            <th className="p-2.5 text-start">{isFa ? 'بلیط' : 'Ticket'}</th>
                             <th className="p-2.5 text-start">{isFa ? 'مبلغ' : 'Paid'}</th>
                             <th className="p-2.5 text-start">{isFa ? 'کد ورود' : 'Code'}</th>
                             <th className="p-2.5 text-start">{isFa ? 'وضعیت' : 'Status'}</th>

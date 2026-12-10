@@ -350,7 +350,7 @@ export const recordings = pgTable('recordings', {
   captureMode: text('capture_mode').default('stage_audio_video').notNull(),
   status: text('status').default('recording').notNull(),
   storageKey: text('storage_key'),
-  mimeType: text('mime_type').default('video/webm').notNull(),
+  mimeType: text('mime_type').default('video/mp4').notNull(),
   durationSeconds: integer('duration_seconds').default(0).notNull(),
   sizeBytes: integer('size_bytes').default(0).notNull(),
   failureReason: text('failure_reason'),

@@ -11,7 +11,9 @@ import {
   Globe,
   Hand,
   HelpCircle,
+  KeyRound,
   LayoutGrid,
+  Lock,
   LogOut,
   MessageSquare,
   Mic,
@@ -24,6 +26,7 @@ import {
   Radio,
   Send,
   ShieldAlert,
+  ShieldCheck,
   SlidersHorizontal,
   Smile,
   Sparkles,
@@ -42,6 +45,16 @@ import {
 import { AnimatePresence, motion } from 'motion/react';
 import { useApp } from '../context/AppContext.tsx';
 import { authFetch } from '../lib/firebase.ts';
+import {
+  attachEncodedReceiverTransform,
+  attachEncodedSenderTransform,
+  computeSessionTransportCode,
+  decryptRoomText,
+  deriveRoomSecurityKey,
+  encryptRoomText,
+  isEncryptedPayload,
+  supportsEncodedMediaTransforms,
+} from '../lib/roomCrypto.ts';
 import { COPY, formatDuration, formatNumber } from '../shared/i18n.ts';
 import type {
   BreakoutRoomItem,
@@ -60,6 +73,32 @@ import { VornLogoIcon } from './VornLogoIcon.tsx';
 function pickRecorderMime(candidates: string[]): string | undefined {
   if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') return undefined;
   return candidates.find((m) => MediaRecorder.isTypeSupported(m));
+}
+
+function computeAdaptiveGrid(width: number, height: number, count: number): { cols: number; rows: number } {
+  if (count <= 1) return { cols: 1, rows: 1 };
+  const safeW = Math.max(200, width);
+  const safeH = Math.max(150, height);
+  const gap = 8;
+  let bestCols = 1;
+  let bestRows = count;
+  let bestArea = -1;
+
+  for (let cols = 1; cols <= count; cols += 1) {
+    const rows = Math.ceil(count / cols);
+    const cellW = (safeW - gap * (cols - 1)) / cols;
+    const cellH = (safeH - gap * (rows - 1)) / rows;
+    if (cellW < 44 || cellH < 44) continue;
+    const tileW = Math.min(cellW, cellH * (16 / 10));
+    const tileH = Math.min(cellH, cellW / (16 / 10));
+    const area = tileW * tileH;
+    if (area > bestArea) {
+      bestArea = area;
+      bestCols = cols;
+      bestRows = rows;
+    }
+  }
+  return { cols: bestCols, rows: bestRows };
 }
 
 interface LiveRoomProps {
@@ -256,6 +295,63 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const roomNoticeTimerRef = useRef<number | null>(null);
   const latestMediaRef = useRef({ micEnabled: true, camEnabled: true, audioOnly: false, screenSharing: false });
+
+  // Adaptive non-scrolling video frame measurement
+  const cameraGridHostRef = useRef<HTMLDivElement | null>(null);
+  const [cameraBoxSize, setCameraBoxSize] = useState({ width: 960, height: 540 });
+
+  // Session E2EE Lock & Cryptographic Verification State
+  const [securityModalOpen, setSecurityModalOpen] = useState(false);
+  const [e2eePassphrase, setE2eePassphrase] = useState('');
+  const [e2eeKey, setE2eeKey] = useState<CryptoKey | null>(null);
+  const e2eeKeyRef = useRef<CryptoKey | null>(null);
+  const [e2eeSasCode, setE2eeSasCode] = useState<string | null>(null);
+  const [transportSasCode, setTransportSasCode] = useState('---');
+  const [e2eeBusy, setE2eeBusy] = useState(false);
+  const [decryptedChatMap, setDecryptedChatMap] = useState<Record<string, { text: string; encrypted: boolean; locked: boolean }>>({});
+
+  useEffect(() => {
+    void computeSessionTransportCode(sessionId).then(setTransportSasCode);
+  }, [sessionId]);
+
+  useEffect(() => {
+    e2eeKeyRef.current = e2eeKey;
+  }, [e2eeKey]);
+
+  useEffect(() => {
+    let active = true;
+    const decodeAll = async () => {
+      const entries = await Promise.all(
+        chatMsgs.map(async (m) => {
+          if (m.deleted) return [m.id, { text: '', encrypted: false, locked: false }] as const;
+          const decoded = await decryptRoomText(e2eeKey, m.body, locale);
+          return [m.id, decoded] as const;
+        }),
+      );
+      if (active) {
+        setDecryptedChatMap(Object.fromEntries(entries));
+      }
+    };
+    void decodeAll();
+    return () => {
+      active = false;
+    };
+  }, [chatMsgs, e2eeKey, locale]);
+
+  useEffect(() => {
+    const el = cameraGridHostRef.current;
+    if (!el || stageTab !== 'video' || !roomToken || waitingInLobby) return;
+    const updateSize = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setCameraBoxSize({ width: rect.width, height: rect.height });
+      }
+    };
+    updateSize();
+    const ro = new ResizeObserver(updateSize);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [stageTab, roomToken, waitingInLobby, screenSharing, sidePanel, participants.length]);
 
   const showNotice = useCallback((msg: string) => {
     setRoomNotice(msg);
@@ -474,12 +570,19 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
     (targetKey: string, initiator: boolean) => {
       const existing = peerConnectionsRef.current.get(targetKey);
       if (existing) return existing;
-      const pc = new RTCPeerConnection(ICE_SERVERS);
+      const useEncodedFrames = Boolean(e2eeKeyRef.current && supportsEncodedMediaTransforms());
+      const rtcConfig: RTCConfiguration & { encodedInsertableStreams?: boolean } = useEncodedFrames
+        ? { ...ICE_SERVERS, encodedInsertableStreams: true }
+        : ICE_SERVERS;
+      const pc = new RTCPeerConnection(rtcConfig);
       peerConnectionsRef.current.set(targetKey, pc);
 
       if (localStreamRef.current) {
         for (const track of localStreamRef.current.getTracks()) {
-          pc.addTrack(track, localStreamRef.current);
+          const sender = pc.addTrack(track, localStreamRef.current);
+          if (useEncodedFrames && e2eeKeyRef.current) {
+            attachEncodedSenderTransform(sender, e2eeKeyRef.current);
+          }
         }
       }
 
@@ -495,6 +598,9 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
       };
 
       pc.ontrack = (e) => {
+        if (useEncodedFrames && e2eeKeyRef.current && e.receiver) {
+          attachEncodedReceiverTransform(e.receiver, e2eeKeyRef.current);
+        }
         const [stream] = e.streams;
         if (stream) {
           setRemoteStreams((prev) => ({ ...prev, [targetKey]: stream }));
@@ -1032,15 +1138,25 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
     void loadRoomState();
   };
 
-  const handleSendChat = (e: React.FormEvent) => {
+  const handleSendChat = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!chatInput.trim()) return;
+    const rawText = chatInput.trim();
+    if (!rawText) return;
     if (wsRef.current?.readyState !== WebSocket.OPEN) {
       showNotice(isFa ? 'اتصال برقرار نیست؛ لطفاً کمی صبر کنید.' : 'Reconnecting — message not sent.');
       return;
     }
+    let bodyToSend = rawText;
+    if (e2eeKeyRef.current) {
+      try {
+        bodyToSend = await encryptRoomText(e2eeKeyRef.current, rawText);
+      } catch {
+        showNotice(isFa ? 'خطا در رمزنگاری پیام.' : 'Encryption error.');
+        return;
+      }
+    }
     emitWs('chat:send', {
-      body: chatInput.trim(),
+      body: bodyToSend,
       recipientKey: chatRecipientKey || null,
     });
     setChatInput('');
@@ -1208,7 +1324,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
     }
   };
 
-  // Manual Recording start/stop
+  // Manual Recording start/stop -> always produces MP4
   const handleToggleRecording = async () => {
     setRecordingMsg('');
     if (activeRecording) {
@@ -1236,14 +1352,15 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
           String(Math.max(1, Math.round((Date.now() - recordingStartTimeRef.current) / 1000))),
         );
         if (blob && blob.size > 0) {
-          fd.append('media', blob, `session-${sessionId}.webm`);
+          const uploadExt = mimeUsed.includes('mp4') ? 'mp4' : 'webm';
+          fd.append('media', blob, `session-${sessionId}.${uploadExt}`);
         }
 
         const resp = await roomFetch(`/api/rooms/${sessionId}/recording/stop`, { method: 'POST', body: fd });
         const d = await resp.json().catch(() => ({}));
         if (resp.ok && d.recording?.status === 'ready') {
           setRecordingMsg(
-            isFa ? 'فایل ضبط در داشبورد ذخیره شد.' : 'Recording saved to dashboard library.',
+            isFa ? 'فایل ضبط با فرمت MP4 در داشبورد ذخیره شد.' : 'MP4 recording saved to dashboard library.',
           );
         } else {
           setRecordingMsg(d.recording?.failureReason || d.error || 'Recording incomplete.');
@@ -1267,7 +1384,18 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
         return;
       }
 
-      let captureStream: MediaStream | null = screenStreamRef.current || localStreamRef.current;
+      let captureStream: MediaStream | null = null;
+      if (screenStreamRef.current && screenStreamRef.current.getVideoTracks().length > 0) {
+        const mergedTracks: MediaStreamTrack[] = [...screenStreamRef.current.getVideoTracks()];
+        const screenAudio = screenStreamRef.current.getAudioTracks();
+        const micAudio = localStreamRef.current?.getAudioTracks() ?? [];
+        if (screenAudio.length > 0) mergedTracks.push(...screenAudio);
+        else if (micAudio.length > 0) mergedTracks.push(...micAudio);
+        captureStream = new MediaStream(mergedTracks);
+      } else if (localStreamRef.current && localStreamRef.current.getTracks().length > 0) {
+        captureStream = localStreamRef.current;
+      }
+
       if (!captureStream || captureStream.getTracks().length === 0) {
         const canvas = document.createElement('canvas');
         canvas.width = 640;
@@ -1283,7 +1411,14 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
         captureStream = canvas.captureStream(5);
         recordingFallbackStreamRef.current = captureStream;
       }
-      const mimeType = pickRecorderMime(['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']);
+      const mimeType = pickRecorderMime([
+        'video/mp4;codecs=avc1,mp4a.40.2',
+        'video/mp4;codecs=avc1',
+        'video/mp4',
+        'video/webm;codecs=vp9,opus',
+        'video/webm;codecs=vp8,opus',
+        'video/webm',
+      ]);
       const recorder = mimeType ? new MediaRecorder(captureStream, { mimeType }) : new MediaRecorder(captureStream);
       recordedChunksRef.current = [];
       recorder.ondataavailable = (ev) => {
@@ -1749,7 +1884,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between text-xs">
                       <label className="font-medium">
-                        {isFa ? 'کد بلیت وبینار (در صورت داشتن بلیت)' : 'Webinar Ticket Code (optional)'}
+                        {isFa ? 'کد بلیط وبینار (در صورت داشتن بلیط)' : 'Webinar Ticket Code (optional)'}
                       </label>
                       {roomInfo.publicRegistrationEnabled && !ticketCodeInput && (
                         <button
@@ -1757,7 +1892,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
                           onClick={() => navigate(`/webinars?event=${sessionId}`)}
                           className="text-[#935073] dark:text-[#F6DBC0] font-semibold hover:underline cursor-pointer"
                         >
-                          {isFa ? 'خرید / دریافت بلیت' : 'Get Ticket'}
+                          {isFa ? 'خرید / دریافت بلیط' : 'Get Ticket'}
                         </button>
                       )}
                     </div>
@@ -1842,14 +1977,24 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
     ? joinedParticipants.filter((p) => p.breakoutRoomId === myBreakout.id)
     : joinedParticipants.filter((p) => !p.breakoutRoomId);
 
-  const stageCapParticipants = visibleStageParticipants.slice(0, layoutMode === 'speaker' ? 4 : 12);
+  const stageCapParticipants = visibleStageParticipants;
+
+  const gridCounts = computeAdaptiveGrid(
+    cameraBoxSize.width,
+    cameraBoxSize.height,
+    Math.max(1, stageCapParticipants.length),
+  );
+  const compactTile = stageCapParticipants.length > 6;
+  const speakerStripCount = Math.max(1, stageCapParticipants.length - 1);
+  const speakerStripRows = speakerStripCount > 8 ? Math.ceil(speakerStripCount / 8) : 1;
+  const speakerStripCols = Math.ceil(speakerStripCount / speakerStripRows);
 
   return (
-    <div className="relative h-screen flex flex-col bg-[var(--fv-canvas)] text-[var(--fv-ink)] overflow-hidden">
+    <div className="relative h-[100dvh] max-h-[100dvh] flex flex-col bg-[var(--fv-canvas)] text-[var(--fv-ink)] overflow-hidden">
       <DuskAmbientOrbs />
 
       {/* Room Header */}
-      <header className="relative z-20 h-14 shrink-0 px-3 sm:px-5 border-b border-[var(--fv-border)] fv-glass flex items-center justify-between gap-3">
+      <header className="relative z-30 h-14 shrink-0 px-2.5 sm:px-5 border-b border-[var(--fv-border)] fv-glass flex items-center justify-between gap-2">
         <div className="flex items-center gap-3 min-w-0">
           <VornLogoIcon size="xs" />
           {orgMeta?.logoUrl && (
@@ -1920,6 +2065,22 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
           >
             {copiedInvite ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Clipboard className="w-3.5 h-3.5" />}
             <span>{isFa ? 'کپی لینک' : 'Invite Link'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSecurityModalOpen(true)}
+            title={isFa ? 'امنیت و رمزنگاری جلسه' : 'Session Encryption & Security'}
+            className={`h-8 px-2.5 rounded-[8px] border text-xs inline-flex items-center gap-1.5 cursor-pointer fv-glass-blue ${
+              e2eeKey
+                ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                : 'border-[#935073]/35 text-[var(--fv-ink)]'
+            }`}
+          >
+            {e2eeKey ? <Lock className="w-3.5 h-3.5 text-emerald-500" /> : <ShieldCheck className="w-3.5 h-3.5 text-[#935073] dark:text-[#F6DBC0]" />}
+            <span className="hidden lg:inline">
+              {e2eeKey ? (isFa ? 'E2EE فعال' : 'E2EE Lock') : isFa ? 'رمزنگاری' : 'Encrypted'}
+            </span>
           </button>
 
           <button
@@ -2153,25 +2314,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
           </div>
 
           {/* Stage Canvas Content */}
-          <div className="relative flex-1 min-h-0">
-            {/* Floating Reactions */}
-            <div className="absolute bottom-4 end-4 z-30 flex flex-col gap-1.5 pointer-events-none">
-              <AnimatePresence>
-                {reactions.map((r) => (
-                  <motion.div
-                    key={r.id}
-                    initial={{ opacity: 0, y: 18, scale: 0.85 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: -16, scale: 0.9 }}
-                    className="px-3 py-1.5 rounded-[12px] fv-glass text-xs font-medium flex items-center gap-1.5"
-                  >
-                    <span className="text-base">{r.emoji}</span>
-                    <span>{r.senderName}</span>
-                  </motion.div>
-                ))}
-              </AnimatePresence>
-            </div>
-
+          <div className="relative flex-1 min-h-0 overflow-hidden">
             {stageTab === 'whiteboard' && (
               <WhiteboardCanvas
                 ops={wbOps}
@@ -2248,7 +2391,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
                     <iframe
                       title={activeFilePreview.asset.filename}
                       src={activeFilePreview.url}
-                      className="w-full h-full min-h-[420px] rounded-[12px] border-0 bg-white"
+                      className="w-full h-full min-h-[320px] rounded-[12px] border-0 bg-white"
                     />
                   )}
                 </div>
@@ -2256,9 +2399,9 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
             )}
 
             {stageTab === 'video' && (
-              <div className="h-full flex flex-col gap-3 overflow-y-auto">
+              <div className={`h-full min-h-0 flex gap-2.5 overflow-hidden ${screenSharing ? 'flex-col lg:flex-row' : 'flex-col'}`}>
                 {screenSharing && (
-                  <div className="relative flex-1 min-h-[260px] rounded-[22px] overflow-hidden bg-[#1C0E21] border border-[#F6DBC0]/40 shadow-xl">
+                  <div className="relative flex-[2.2] min-h-0 min-w-0 rounded-[20px] overflow-hidden bg-[#140819] border border-[#F6DBC0]/40 shadow-xl flex items-center justify-center">
                     <video
                       ref={(el) => {
                         screenVideoRef.current = el;
@@ -2278,87 +2421,230 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
                 )}
 
                 <div
-                  className={`grid gap-3 flex-1 ${
-                    stageCapParticipants.length <= 1
-                      ? 'grid-cols-1'
-                      : stageCapParticipants.length <= 4
-                        ? 'grid-cols-1 sm:grid-cols-2'
-                        : 'grid-cols-2 lg:grid-cols-3'
-                  }`}
+                  ref={cameraGridHostRef}
+                  className="flex-1 min-h-0 min-w-0 overflow-hidden grid gap-2"
+                  style={
+                    layoutMode === 'speaker' && stageCapParticipants.length > 1
+                      ? {
+                          gridTemplateColumns: '1fr',
+                          gridTemplateRows: 'minmax(0, 3fr) minmax(0, 1fr)',
+                        }
+                      : {
+                          gridTemplateColumns: `repeat(${gridCounts.cols}, minmax(0, 1fr))`,
+                          gridTemplateRows: `repeat(${gridCounts.rows}, minmax(0, 1fr))`,
+                        }
+                  }
                 >
-                  {stageCapParticipants.map((p) => {
-                    const isMe = p.id === me?.id;
-                    const remoteStream = remoteStreams[p.participantKey];
-                    const showLocalCam = isMe && camEnabled && !audioOnly && localStreamRef.current && localStreamRef.current.getVideoTracks().length > 0;
-                    const showRemoteCam = !isMe && remoteStream && p.videoEnabled && !audioOnly;
+                  {layoutMode === 'speaker' && stageCapParticipants.length > 1 ? (
+                    <>
+                      {[stageCapParticipants[0]].map((p) => {
+                        const isMe = p.id === me?.id;
+                        const remoteStream = remoteStreams[p.participantKey];
+                        const showLocalCam =
+                          isMe &&
+                          camEnabled &&
+                          !audioOnly &&
+                          localStreamRef.current &&
+                          localStreamRef.current.getVideoTracks().length > 0;
+                        const showRemoteCam = !isMe && remoteStream && p.videoEnabled && !audioOnly;
 
-                    return (
-                      <motion.div
-                        layout
-                        key={p.id}
-                        initial={{ opacity: 0, scale: 0.96 }}
-                        animate={{ opacity: 1, scale: 1 }}
-                        className={`relative rounded-[22px] overflow-hidden bg-[#1C0E21]/85 backdrop-blur-xl border min-h-[170px] flex items-center justify-center shadow-lg ${
-                          p.role === 'host'
-                            ? 'border-[#F6DBC0]/45 ring-1 ring-[#935073]/30'
-                            : 'border-white/10'
-                        }`}
-                      >
-                        {showLocalCam ? (
-                          <video
-                            ref={(el) => {
-                              localVideoRef.current = el;
-                              if (el && localStreamRef.current && el.srcObject !== localStreamRef.current) {
-                                el.srcObject = localStreamRef.current;
-                              }
-                            }}
-                            autoPlay
-                            playsInline
-                            muted
-                            className="w-full h-full object-cover scale-x-[-1]"
-                          />
-                        ) : showRemoteCam ? (
-                          <RemoteVideo stream={remoteStream} speakerId={selectedSpeakerId} />
-                        ) : (
-                          <div className="flex flex-col items-center gap-2 text-[#F8F4E9]">
-                            <div className="w-14 h-14 rounded-full bg-gradient-to-br from-[#502D55] via-[#935073] to-[#F6DBC0]/80 flex items-center justify-center text-lg font-bold shadow-lg">
-                              {p.displayName.slice(0, 1)}
-                            </div>
-                            <span className="text-xs text-[#DFC8BC]">
-                              {p.audioEnabled ? (isFa ? 'فقط صدا' : 'Audio') : isFa ? 'دوربین بسته' : 'Camera off'}
-                            </span>
-                          </div>
-                        )}
-
-                        {session?.watermarkEnabled && (
-                          <div className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-15 select-none">
-                            <span className="text-[#F6DBC0] text-xl font-bold -rotate-12">
-                              {me?.displayName}
-                            </span>
-                          </div>
-                        )}
-
-                        <div className="absolute bottom-2.5 start-2.5 end-2.5 flex items-center justify-between text-xs text-white">
-                          <div className="px-2.5 py-1 rounded-[8px] bg-black/50 backdrop-blur-md border border-white/10 flex items-center gap-1.5">
-                            {p.role === 'host' && (
-                              <span className="text-[#F6DBC0] font-semibold">
-                                {isFa ? 'مدرس · ' : 'Host · '}
-                              </span>
-                            )}
-                            <span className="truncate max-w-[140px]">{p.displayName}</span>
-                            {p.handRaised && <Hand className="w-3.5 h-3.5 text-amber-400" />}
-                          </div>
-                          <div className="h-7 w-7 rounded-[8px] bg-black/50 backdrop-blur-md border border-white/10 flex items-center justify-center">
-                            {(isMe ? micEnabled : p.audioEnabled) ? (
-                              <Mic className="w-3.5 h-3.5 text-emerald-400" />
+                        return (
+                          <div
+                            key={p.id}
+                            className="relative min-h-0 min-w-0 w-full h-full rounded-[20px] overflow-hidden bg-[#140819]/90 backdrop-blur-xl border border-[#F6DBC0]/45 ring-1 ring-[#935073]/30 flex items-center justify-center shadow-lg"
+                          >
+                            {showLocalCam ? (
+                              <video
+                                ref={(el) => {
+                                  localVideoRef.current = el;
+                                  if (el && localStreamRef.current && el.srcObject !== localStreamRef.current) {
+                                    el.srcObject = localStreamRef.current;
+                                  }
+                                }}
+                                autoPlay
+                                playsInline
+                                muted
+                                className="w-full h-full object-contain scale-x-[-1]"
+                              />
+                            ) : showRemoteCam ? (
+                              <RemoteVideo stream={remoteStream} speakerId={selectedSpeakerId} />
                             ) : (
-                              <MicOff className="w-3.5 h-3.5 text-rose-400" />
+                              <div className="flex flex-col items-center gap-2 text-[#F8F4E9]">
+                                <div className="w-14 h-14 rounded-full bg-gradient-to-br from-[#502D55] via-[#935073] to-[#F6DBC0]/80 flex items-center justify-center text-lg font-bold shadow-lg">
+                                  {p.displayName.slice(0, 1)}
+                                </div>
+                                <span className="text-xs text-[#DFC8BC]">
+                                  {p.audioEnabled ? (isFa ? 'فقط صدا' : 'Audio') : isFa ? 'دوربین بسته' : 'Camera off'}
+                                </span>
+                              </div>
                             )}
+                            <div className="absolute bottom-2.5 start-2.5 end-2.5 flex items-center justify-between text-xs text-white pointer-events-none">
+                              <div className="px-2.5 py-1 rounded-[8px] bg-black/55 backdrop-blur-md border border-white/10 flex items-center gap-1.5 min-w-0">
+                                <span className="truncate max-w-[160px]">{p.displayName}</span>
+                                {p.handRaised && <Hand className="w-3.5 h-3.5 text-amber-400 shrink-0" />}
+                              </div>
+                              <div className="h-7 w-7 rounded-[8px] bg-black/55 backdrop-blur-md border border-white/10 flex items-center justify-center shrink-0">
+                                {(isMe ? micEnabled : p.audioEnabled) ? (
+                                  <Mic className="w-3.5 h-3.5 text-emerald-400" />
+                                ) : (
+                                  <MicOff className="w-3.5 h-3.5 text-rose-400" />
+                                )}
+                              </div>
+                            </div>
                           </div>
-                        </div>
-                      </motion.div>
-                    );
-                  })}
+                        );
+                      })}
+                      <div
+                        className="min-h-0 min-w-0 grid gap-2 overflow-hidden"
+                        style={{
+                          gridTemplateColumns: `repeat(${speakerStripCols}, minmax(0, 1fr))`,
+                          gridTemplateRows: `repeat(${speakerStripRows}, minmax(0, 1fr))`,
+                        }}
+                      >
+                        {stageCapParticipants.slice(1).map((p) => {
+                          const isMe = p.id === me?.id;
+                          const remoteStream = remoteStreams[p.participantKey];
+                          const showLocalCam =
+                            isMe &&
+                            camEnabled &&
+                            !audioOnly &&
+                            localStreamRef.current &&
+                            localStreamRef.current.getVideoTracks().length > 0;
+                          const showRemoteCam = !isMe && remoteStream && p.videoEnabled && !audioOnly;
+                          return (
+                            <div
+                              key={p.id}
+                              className="relative min-h-0 min-w-0 w-full h-full rounded-[16px] overflow-hidden bg-[#140819]/90 border border-white/10 flex items-center justify-center"
+                            >
+                              {showLocalCam ? (
+                                <video
+                                  ref={(el) => {
+                                    localVideoRef.current = el;
+                                    if (el && localStreamRef.current && el.srcObject !== localStreamRef.current) {
+                                      el.srcObject = localStreamRef.current;
+                                    }
+                                  }}
+                                  autoPlay
+                                  playsInline
+                                  muted
+                                  className="w-full h-full object-contain scale-x-[-1]"
+                                />
+                              ) : showRemoteCam ? (
+                                <RemoteVideo stream={remoteStream} speakerId={selectedSpeakerId} />
+                              ) : (
+                                <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#502D55] via-[#935073] to-[#F6DBC0]/80 flex items-center justify-center text-sm font-bold text-[#F8F4E9]">
+                                  {p.displayName.slice(0, 1)}
+                                </div>
+                              )}
+                              <div className="absolute bottom-1.5 start-1.5 end-1.5 flex items-center justify-between text-[11px] text-white pointer-events-none">
+                                <span className="px-2 py-0.5 rounded-[6px] bg-black/55 truncate max-w-[80%]">
+                                  {p.displayName}
+                                </span>
+                                {(isMe ? micEnabled : p.audioEnabled) ? (
+                                  <Mic className="w-3 h-3 text-emerald-400 shrink-0" />
+                                ) : (
+                                  <MicOff className="w-3 h-3 text-rose-400 shrink-0" />
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </>
+                  ) : (
+                    stageCapParticipants.map((p) => {
+                      const isMe = p.id === me?.id;
+                      const remoteStream = remoteStreams[p.participantKey];
+                      const showLocalCam =
+                        isMe &&
+                        camEnabled &&
+                        !audioOnly &&
+                        localStreamRef.current &&
+                        localStreamRef.current.getVideoTracks().length > 0;
+                      const showRemoteCam = !isMe && remoteStream && p.videoEnabled && !audioOnly;
+
+                      return (
+                        <motion.div
+                          layout
+                          key={p.id}
+                          initial={{ opacity: 0, scale: 0.96 }}
+                          animate={{ opacity: 1, scale: 1 }}
+                          className={`relative min-h-0 min-w-0 w-full h-full rounded-[18px] overflow-hidden bg-[#140819]/90 backdrop-blur-xl border flex items-center justify-center shadow-lg ${
+                            p.role === 'host'
+                              ? 'border-[#F6DBC0]/45 ring-1 ring-[#935073]/30'
+                              : 'border-white/10'
+                          }`}
+                        >
+                          {showLocalCam ? (
+                            <video
+                              ref={(el) => {
+                                localVideoRef.current = el;
+                                if (el && localStreamRef.current && el.srcObject !== localStreamRef.current) {
+                                  el.srcObject = localStreamRef.current;
+                                }
+                              }}
+                              autoPlay
+                              playsInline
+                              muted
+                              className="w-full h-full object-contain scale-x-[-1]"
+                            />
+                          ) : showRemoteCam ? (
+                            <RemoteVideo stream={remoteStream} speakerId={selectedSpeakerId} />
+                          ) : (
+                            <div className="flex flex-col items-center gap-1.5 text-[#F8F4E9]">
+                              <div
+                                className={`${
+                                  compactTile ? 'w-10 h-10 text-sm' : 'w-14 h-14 text-lg'
+                                } rounded-full bg-gradient-to-br from-[#502D55] via-[#935073] to-[#F6DBC0]/80 flex items-center justify-center font-bold shadow-lg`}
+                              >
+                                {p.displayName.slice(0, 1)}
+                              </div>
+                              {!compactTile && (
+                                <span className="text-[11px] text-[#DFC8BC]">
+                                  {p.audioEnabled ? (isFa ? 'فقط صدا' : 'Audio') : isFa ? 'دوربین بسته' : 'Camera off'}
+                                </span>
+                              )}
+                            </div>
+                          )}
+
+                          {session?.watermarkEnabled && (
+                            <div className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-15 select-none">
+                              <span className="text-[#F6DBC0] text-lg font-bold -rotate-12">
+                                {me?.displayName}
+                              </span>
+                            </div>
+                          )}
+
+                          <div
+                            className={`absolute ${
+                              compactTile ? 'bottom-1.5 start-1.5 end-1.5 text-[11px]' : 'bottom-2.5 start-2.5 end-2.5 text-xs'
+                            } flex items-center justify-between gap-1 text-white pointer-events-none`}
+                          >
+                            <div className="px-2 py-0.5 rounded-[7px] bg-black/55 backdrop-blur-md border border-white/10 flex items-center gap-1 min-w-0">
+                              {p.role === 'host' && !compactTile && (
+                                <span className="text-[#F6DBC0] font-semibold shrink-0">
+                                  {isFa ? 'مدرس · ' : 'Host · '}
+                                </span>
+                              )}
+                              <span className="truncate max-w-[120px]">{p.displayName}</span>
+                              {p.handRaised && <Hand className="w-3 h-3 text-amber-400 shrink-0" />}
+                            </div>
+                            <div
+                              className={`${
+                                compactTile ? 'h-6 w-6' : 'h-7 w-7'
+                              } rounded-[7px] bg-black/55 backdrop-blur-md border border-white/10 flex items-center justify-center shrink-0`}
+                            >
+                              {(isMe ? micEnabled : p.audioEnabled) ? (
+                                <Mic className="w-3.5 h-3.5 text-emerald-400" />
+                              ) : (
+                                <MicOff className="w-3.5 h-3.5 text-rose-400" />
+                              )}
+                            </div>
+                          </div>
+                        </motion.div>
+                      );
+                    })
+                  )}
                 </div>
               </div>
             )}
@@ -2541,32 +2827,40 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
                     )}
 
                     <div className="flex-1 space-y-2.5 overflow-y-auto">
-                      {chatMsgs.map((m) => (
-                        <div
-                          key={m.id}
-                          className={`p-2.5 rounded-[12px] text-xs space-y-1 fv-glass-blue ${
-                            m.recipientKey ? 'border-[#935073]/50' : ''
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-semibold">
-                              {m.senderName} {m.recipientKey ? (isFa ? '(خصوصی)' : '(Private)') : ''}
-                            </span>
-                            {isHostOrMod && !m.deleted && (
-                              <button
-                                type="button"
-                                onClick={() => emitWs('chat:delete', { messageId: m.id })}
-                                className="text-rose-500 cursor-pointer"
-                              >
-                                <Trash2 className="w-3 h-3" />
-                              </button>
-                            )}
+                      {chatMsgs.map((m) => {
+                        const decoded = decryptedChatMap[m.id];
+                        const displayBody = decoded ? decoded.text : m.body;
+                        const isEnc = decoded?.encrypted || isEncryptedPayload(m.body);
+                        return (
+                          <div
+                            key={m.id}
+                            className={`p-2.5 rounded-[12px] text-xs space-y-1 fv-glass-blue ${
+                              m.recipientKey ? 'border-[#935073]/50' : ''
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold flex items-center gap-1">
+                                <span>
+                                  {m.senderName} {m.recipientKey ? (isFa ? '(خصوصی)' : '(Private)') : ''}
+                                </span>
+                                {isEnc && <Lock className="w-3 h-3 text-emerald-500" />}
+                              </span>
+                              {isHostOrMod && !m.deleted && (
+                                <button
+                                  type="button"
+                                  onClick={() => emitWs('chat:delete', { messageId: m.id })}
+                                  className="text-rose-500 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              )}
+                            </div>
+                            <div className={m.deleted ? 'italic text-[var(--fv-muted)]' : 'leading-relaxed'}>
+                              {m.deleted ? (isFa ? 'پیام پاک شد' : 'Message removed') : displayBody}
+                            </div>
                           </div>
-                          <div className={m.deleted ? 'italic text-[var(--fv-muted)]' : 'leading-relaxed'}>
-                            {m.deleted ? (isFa ? 'پیام پاک شد' : 'Message removed') : m.body}
-                          </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                       <div ref={chatEndRef} />
                     </div>
 
@@ -3137,18 +3431,16 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
         </AnimatePresence>
       </div>
 
-        {/* Bottom Control Dock */}
-      <footer className="relative z-20 h-16 shrink-0 px-3 sm:px-6 border-t border-[var(--fv-border)] fv-glass flex items-center justify-between gap-2 overflow-x-auto">
-        <div className="flex items-center gap-1.5 sm:gap-2">
+      {/* Bottom Control Dock - overflow-visible prevents reaction picker clipping */}
+      <footer className="relative z-40 min-h-16 py-1.5 shrink-0 px-2 sm:px-6 border-t border-[var(--fv-border)] fv-glass flex items-center justify-between gap-1.5 sm:gap-2 overflow-visible">
+        <div className="flex items-center flex-wrap gap-1 sm:gap-2">
           <motion.button
             whileTap={{ scale: 0.94 }}
             type="button"
             onClick={() => void toggleMic()}
             aria-label={micEnabled ? 'Mute microphone' : 'Unmute microphone'}
-            className={`h-11 px-3 sm:px-4 rounded-[12px] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-              micEnabled
-                ? 'fv-glass-blue text-[var(--fv-ink)]'
-                : 'bg-rose-600 text-white'
+            className={`h-10 sm:h-11 px-2.5 sm:px-4 rounded-[12px] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+              micEnabled ? 'fv-glass-blue text-[var(--fv-ink)]' : 'bg-rose-600 text-white'
             }`}
           >
             {micEnabled ? <Mic className="w-4 h-4" /> : <MicOff className="w-4 h-4" />}
@@ -3160,10 +3452,8 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
             type="button"
             onClick={() => void toggleCam()}
             aria-label={camEnabled ? 'Turn off camera' : 'Turn on camera'}
-            className={`h-11 px-3 sm:px-4 rounded-[12px] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-              camEnabled && !audioOnly
-                ? 'fv-glass-blue text-[var(--fv-ink)]'
-                : 'bg-rose-600 text-white'
+            className={`h-10 sm:h-11 px-2.5 sm:px-4 rounded-[12px] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+              camEnabled && !audioOnly ? 'fv-glass-blue text-[var(--fv-ink)]' : 'bg-rose-600 text-white'
             }`}
           >
             {camEnabled && !audioOnly ? <Video className="w-4 h-4" /> : <VideoOff className="w-4 h-4" />}
@@ -3175,7 +3465,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
               whileTap={{ scale: 0.94 }}
               type="button"
               onClick={() => void toggleScreenShare()}
-              className={`h-11 px-3 rounded-[12px] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
+              className={`h-10 sm:h-11 px-2.5 sm:px-3 rounded-[12px] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
                 screenSharing ? 'vd-btn-primary' : 'fv-glass-blue'
               }`}
             >
@@ -3191,7 +3481,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
             type="button"
             onClick={toggleAudioOnly}
             title={isFa ? 'فقط صدا' : 'Audio-Only'}
-            className={`h-11 px-3 rounded-[12px] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${
+            className={`h-10 sm:h-11 px-2.5 sm:px-3 rounded-[12px] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${
               audioOnly ? 'bg-amber-500 text-white' : 'fv-glass-blue'
             }`}
           >
@@ -3203,7 +3493,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
             whileTap={{ scale: 0.94 }}
             type="button"
             onClick={() => emitWs('hand:toggle', { raised: !me?.handRaised })}
-            className={`h-11 px-3 rounded-[12px] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${
+            className={`h-10 sm:h-11 px-2.5 sm:px-3 rounded-[12px] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${
               me?.handRaised ? 'bg-amber-500 text-white' : 'fv-glass-blue'
             }`}
           >
@@ -3216,20 +3506,23 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
               <motion.button
                 whileTap={{ scale: 0.94 }}
                 type="button"
-                onClick={() => setShowReactionsMenu(!showReactionsMenu)}
-                className="h-11 px-3 rounded-[12px] fv-glass-blue text-xs inline-flex items-center gap-1 cursor-pointer"
+                aria-label={isFa ? 'واکنش‌ها و استیکر' : 'Reactions'}
+                onClick={() => setShowReactionsMenu((prev) => !prev)}
+                className={`h-10 sm:h-11 px-2.5 sm:px-3 rounded-[12px] text-xs inline-flex items-center gap-1 cursor-pointer ${
+                  showReactionsMenu ? 'vd-btn-primary' : 'fv-glass-blue'
+                }`}
               >
                 <Smile className="w-4 h-4" />
               </motion.button>
               <AnimatePresence>
                 {showReactionsMenu && (
                   <motion.div
-                    initial={{ opacity: 0, y: 8, scale: 0.92 }}
+                    initial={{ opacity: 0, y: 10, scale: 0.92 }}
                     animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: 8, scale: 0.92 }}
-                    className="absolute bottom-13 start-0 z-40 fv-glass rounded-[14px] p-1.5 flex items-center gap-1"
+                    exit={{ opacity: 0, y: 10, scale: 0.92 }}
+                    className="absolute bottom-14 start-0 z-[90] fv-glass rounded-[16px] p-2 flex items-center gap-1 shadow-2xl border border-[#F6DBC0]/40"
                   >
-                    {['👏', '👍', '❤️', '❓'].map((emoji) => (
+                    {['👏', '👍', '❤️', '🔥', '🎉', '❓'].map((emoji) => (
                       <button
                         key={emoji}
                         type="button"
@@ -3237,7 +3530,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
                           emitWs('reaction:send', { emoji });
                           setShowReactionsMenu(false);
                         }}
-                        className="h-9 w-9 rounded-[8px] hover:bg-[var(--fv-glass-secondary)] text-lg cursor-pointer"
+                        className="h-9 w-9 rounded-[9px] hover:bg-[var(--fv-glass-secondary)] text-lg inline-flex items-center justify-center cursor-pointer transition-transform hover:scale-110"
                       >
                         {emoji}
                       </button>
@@ -3254,20 +3547,20 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
               type="button"
               disabled={recordingBusy}
               onClick={() => void handleToggleRecording()}
-              className={`h-11 px-3 rounded-[12px] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
+              className={`h-10 sm:h-11 px-2.5 sm:px-3 rounded-[12px] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
                 activeRecording ? 'bg-rose-600 text-white' : 'fv-glass-blue'
               }`}
             >
               <Radio className="w-4 h-4" />
               <span className="hidden lg:inline">
-                {activeRecording ? (isFa ? 'توقف ضبط' : 'Stop REC') : isFa ? 'ضبط' : 'Record'}
+                {activeRecording ? (isFa ? 'توقف ضبط' : 'Stop REC') : isFa ? 'ضبط MP4' : 'Record MP4'}
               </span>
             </motion.button>
           )}
         </div>
 
         {/* Panel Toggles */}
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto max-w-[46vw] sm:max-w-none py-0.5">
           {[
             { id: 'participants', icon: Users, label: isFa ? 'افراد' : 'People', show: true },
             { id: 'chat', icon: MessageSquare, label: isFa ? 'گفتگو' : 'Chat', show: session?.enabledTools?.['chat'] !== false },
@@ -3287,7 +3580,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
                   key={item.id}
                   type="button"
                   onClick={() => setSidePanel(active ? null : (item.id as SidePanel))}
-                  className={`h-10 px-2.5 rounded-[10px] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${
+                  className={`h-9 sm:h-10 px-2 sm:px-2.5 rounded-[10px] text-xs font-medium inline-flex items-center gap-1.5 shrink-0 cursor-pointer ${
                     active ? 'vd-btn-primary' : 'fv-glass-blue'
                   }`}
                 >
@@ -3299,19 +3592,166 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
         </div>
       </footer>
 
+      {/* Viewport-Top Floating Reaction Stickers (Always renders ABOVE hardware-composited camera tiles) */}
+      <div
+        className="fixed bottom-20 end-3 sm:end-6 z-[95] flex flex-col gap-1.5 pointer-events-none"
+        style={{ transform: 'translateZ(0)' }}
+      >
+        <AnimatePresence>
+          {reactions.map((r) => (
+            <motion.div
+              key={r.id}
+              initial={{ opacity: 0, y: 20, scale: 0.85 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -18, scale: 0.9 }}
+              className="px-3.5 py-2 rounded-[14px] fv-glass border border-[#F6DBC0]/45 shadow-2xl text-xs font-semibold flex items-center gap-2"
+            >
+              <span className="text-lg leading-none">{r.emoji}</span>
+              <span>{r.senderName}</span>
+            </motion.div>
+          ))}
+        </AnimatePresence>
+      </div>
+
       <AnimatePresence>
         {recordingMsg && (
           <motion.div
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 12 }}
-            className="fixed bottom-20 start-4 z-50 fv-glass rounded-[14px] px-4 py-2.5 text-xs flex items-center gap-2"
+            className="fixed bottom-20 start-4 z-[90] fv-glass rounded-[14px] px-4 py-2.5 text-xs flex items-center gap-2"
           >
             <CheckCircle2 className="w-4 h-4 text-[#935073] dark:text-[#F6DBC0]" />
             <span>{recordingMsg}</span>
             <button type="button" onClick={() => setRecordingMsg('')} className="cursor-pointer">
               <X className="w-3.5 h-3.5" />
             </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Session Security & AES-256-GCM E2EE Shield Modal */}
+      <AnimatePresence>
+        {securityModalOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-md flex items-center justify-center p-4"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.94, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.94, y: 10 }}
+              className="fv-glass w-full max-w-md rounded-[26px] p-6 space-y-4 max-h-[90dvh] overflow-y-auto"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="w-5 h-5 text-emerald-500" />
+                  <h2 className="text-base font-bold">
+                    {isFa ? 'امنیت و رمزنگاری جلسه' : 'Session Security & E2EE'}
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSecurityModalOpen(false)}
+                  className="h-8 w-8 rounded-[8px] fv-glass-blue inline-flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-3.5 rounded-[14px] fv-glass-blue space-y-2 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-[var(--fv-muted)]">{isFa ? 'رمزنگاری ارتباط همتا:' : 'Media Transport:'}</span>
+                  <span className="font-mono-tabular font-semibold text-emerald-600 dark:text-emerald-400">
+                    DTLS-SRTP + TLS
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-[var(--fv-muted)]">{isFa ? 'فریم‌های رمزنگاری E2EE:' : 'Encoded Frame E2EE:'}</span>
+                  <span className="font-mono-tabular font-semibold">
+                    {e2eeKey
+                      ? supportsEncodedMediaTransforms()
+                        ? 'AES-256-GCM Active'
+                        : 'Chat AES-256-GCM + DTLS'
+                      : isFa
+                        ? 'استاندارد'
+                        : 'Standard'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between pt-1 border-t border-[var(--fv-border)]">
+                  <span className="text-[var(--fv-muted)]">{isFa ? 'کد تایید امنیت (SAS):' : 'Verification Code (SAS):'}</span>
+                  <span dir="ltr" className="font-mono-tabular font-bold tracking-widest text-[#935073] dark:text-[#F6DBC0]">
+                    {e2eeSasCode || transportSasCode}
+                  </span>
+                </div>
+              </div>
+
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!e2eePassphrase.trim()) return;
+                  setE2eeBusy(true);
+                  try {
+                    const derived = await deriveRoomSecurityKey(sessionId, e2eePassphrase);
+                    setE2eeKey(derived.aesKey);
+                    setE2eeSasCode(derived.sasCode);
+                    showNotice(
+                      isFa
+                        ? 'کلید رمزنگاری E2EE برای چت و جلسه فعال شد.'
+                        : 'Session AES-256-GCM E2EE lock enabled.',
+                    );
+                    setSecurityModalOpen(false);
+                  } finally {
+                    setE2eeBusy(false);
+                  }
+                }}
+                className="space-y-3"
+              >
+                <label className="block space-y-1.5 text-xs">
+                  <span className="font-semibold flex items-center gap-1.5">
+                    <KeyRound className="w-3.5 h-3.5 text-[#935073] dark:text-[#F6DBC0]" />
+                    <span>{isFa ? 'کلید خصوصی رمزنگاری سرتاسری (اختیاری)' : 'Shared Room E2EE Passphrase (Optional)'}</span>
+                  </span>
+                  <input
+                    type="password"
+                    value={e2eePassphrase}
+                    onChange={(e) => setE2eePassphrase(e.target.value)}
+                    placeholder={isFa ? 'مثلاً یک عبارت مشترک بین اعضا...' : 'Shared secret passphrase...'}
+                    className="w-full h-10 px-3 rounded-[10px] vd-surface-input text-xs"
+                  />
+                </label>
+                <p className="text-[11px] text-[var(--fv-muted)] leading-relaxed">
+                  {isFa
+                    ? 'پیام‌های گفتگو با کلید مشتق‌شده PBKDF2-SHA256 و الگوریتم AES-256-GCM درون مرورگر رمزنگاری می‌شوند و فقط دارندگان این کلید متن را می‌بینند.'
+                    : 'Chat payloads are encrypted client-side with PBKDF2-SHA256 + AES-256-GCM. Share the same passphrase out-of-band and compare the SAS code above.'}
+                </p>
+                <div className="flex items-center justify-end gap-2">
+                  {e2eeKey && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setE2eeKey(null);
+                        setE2eeSasCode(null);
+                        setE2eePassphrase('');
+                        setSecurityModalOpen(false);
+                      }}
+                      className="h-9 px-3 rounded-[9px] text-rose-500 border border-rose-400/40 text-xs cursor-pointer"
+                    >
+                      {isFa ? 'حذف کلید' : 'Clear Key'}
+                    </button>
+                  )}
+                  <button
+                    type="submit"
+                    disabled={e2eeBusy || !e2eePassphrase.trim()}
+                    className="h-9 px-4 rounded-[9px] vd-btn-primary text-xs font-semibold cursor-pointer disabled:opacity-50"
+                  >
+                    {isFa ? 'فعال‌سازی کلید E2EE' : 'Activate E2EE Lock'}
+                  </button>
+                </div>
+              </form>
+            </motion.div>
           </motion.div>
         )}
       </AnimatePresence>
@@ -3376,5 +3816,5 @@ const RemoteVideo: React.FC<{ stream: MediaStream; speakerId?: string }> = ({ st
       el.srcObject = null;
     };
   }, [stream, speakerId]);
-  return <video ref={ref} autoPlay playsInline className="w-full h-full object-cover" />;
+  return <video ref={ref} autoPlay playsInline className="w-full h-full object-contain bg-[#140819]" />;
 };

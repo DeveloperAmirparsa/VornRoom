@@ -8,19 +8,33 @@ import { motion } from 'motion/react';
 import { AppProvider, useApp } from './context/AppContext.tsx';
 import { AuthModal, WorkspaceOnboarding } from './components/AuthAndOnboarding.tsx';
 import { LiveRoom } from './components/LiveRoom.tsx';
+import { NotFoundPage } from './components/NotFoundPage.tsx';
 import { OrganizerDashboard } from './components/OrganizerDashboard.tsx';
 import { PublicLayout } from './components/PublicLayout.tsx';
 import { PublicPages } from './components/PublicPages.tsx';
+
+const PUBLIC_ROUTES = new Set(['/', '/classes', '/webinars', '/pricing', '/help', '/about']);
 
 const AppRouter: React.FC = () => {
   const { locale, route, navigate, firebaseUser, authLoading, organizations } = useApp();
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const isFa = locale === 'fa';
 
-  const pathname = route.split('?')[0];
+  const rawPathname = route.split('?')[0] || '/';
+  const pathname = rawPathname.length > 1 && rawPathname.endsWith('/') ? rawPathname.slice(0, -1) : rawPathname;
 
-  if (pathname.startsWith('/room/')) {
-    const sessionId = pathname.replace('/room/', '').split('/')[0];
+  if (pathname === '/room' || pathname.startsWith('/room/')) {
+    const rest = pathname.slice('/room'.length).replace(/^\/+/, '');
+    const segments = rest.split('/').filter(Boolean);
+    const sessionId = segments[0] || '';
+    if (!sessionId || segments.length > 1) {
+      return (
+        <PublicLayout onOpenAuth={() => setAuthModalOpen(true)}>
+          <NotFoundPage onOpenAuth={() => setAuthModalOpen(true)} />
+          <AuthModal open={authModalOpen} onClose={() => setAuthModalOpen(false)} />
+        </PublicLayout>
+      );
+    }
     return (
       <>
         <LiveRoom sessionId={sessionId} onOpenAuth={() => setAuthModalOpen(true)} />
@@ -29,10 +43,10 @@ const AppRouter: React.FC = () => {
     );
   }
 
-  if (pathname.startsWith('/dashboard')) {
+  if (pathname === '/dashboard' || pathname.startsWith('/dashboard/')) {
     if (authLoading) {
       return (
-        <div className="min-h-screen bg-[var(--fv-canvas)] flex items-center justify-center p-6 relative overflow-hidden">
+        <div className="min-h-[100dvh] bg-[var(--fv-canvas)] flex items-center justify-center p-6 relative overflow-hidden">
           <div className="pointer-events-none fixed inset-0 -z-10 overflow-hidden">
             <div className="vd-orb-a absolute -top-24 start-1/4 w-96 h-96 rounded-full bg-[#935073]/25 blur-[110px]" />
             <div className="vd-orb-b absolute -bottom-24 end-1/4 w-96 h-96 rounded-full bg-[#F6DBC0]/35 dark:bg-[#502D55]/40 blur-[120px]" />
@@ -94,6 +108,15 @@ const AppRouter: React.FC = () => {
     }
 
     return <OrganizerDashboard />;
+  }
+
+  if (!PUBLIC_ROUTES.has(pathname)) {
+    return (
+      <PublicLayout onOpenAuth={() => setAuthModalOpen(true)}>
+        <NotFoundPage onOpenAuth={() => setAuthModalOpen(true)} />
+        <AuthModal open={authModalOpen} onClose={() => setAuthModalOpen(false)} />
+      </PublicLayout>
+    );
   }
 
   return (

@@ -30,7 +30,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children, onOpenAuth
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[var(--fv-canvas)] text-[var(--fv-ink)] transition-colors relative isolate">
+    <div className="min-h-[100dvh] flex flex-col bg-[var(--fv-canvas)] text-[var(--fv-ink)] transition-colors relative isolate overflow-x-clip">
       {/* Ambient Violet Dusk Gradient Backdrop */}
       <div className="pointer-events-none fixed inset-0 -z-10 overflow-hidden" aria-hidden="true">
         <div className="vd-orb-a absolute -top-32 start-[-8%] w-[32rem] h-[32rem] rounded-full bg-[#935073]/20 dark:bg-[#935073]/28 blur-[120px]" />
@@ -145,7 +145,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children, onOpenAuth
             </div>
             <p className="text-sm text-[var(--fv-muted)] max-w-md leading-relaxed">
               {locale === 'fa'
-                ? 'پلتفرم کلاس آنلاین، وبینار و فروش بلیت آموزشی به تومان با تخته سفید تعاملی و صدای شفاف.'
+                ? 'پلتفرم کلاس آنلاین، وبینار و فروش بلیط آموزشی به تومان با تخته سفید تعاملی و صدای شفاف.'
                 : 'Online classrooms, live webinars, and Toman ticketing with voice-first clarity and interactive whiteboards.'}
             </p>
             <div className="flex flex-wrap items-center gap-3 pt-2">
@@ -220,7 +220,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children, onOpenAuth
         <div className="border-t border-[var(--fv-border)] py-4 text-center text-xs text-[var(--fv-muted)]">
           <span dir="ltr" className="font-semibold">VornRoom</span> ·{' '}
           {locale === 'fa'
-            ? 'حریم خصوصی شفاف · بلیت‌فروشی و تسویه تومانی برای آموزشگاه‌ها'
+            ? 'حریم خصوصی شفاف · بلیط‌فروشی و تسویه تومانی برای آموزشگاه‌ها'
             : 'Explicit Consent · Built for Online Classes & Ticketed Webinars'}
         </div>
       </footer>

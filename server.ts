@@ -10,12 +10,33 @@ dotenv.config();
 
 async function startServer() {
   const app = express();
+  app.disable('x-powered-by');
   app.set('trust proxy', 1);
+
+  // Security headers compatible with iframe previews and Railway TLS
+  app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader(
+      'Permissions-Policy',
+      'camera=(self), microphone=(self), display-capture=(self), geolocation=(), payment=()',
+    );
+    if (req.secure || process.env['NODE_ENV'] === 'production') {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
+    next();
+  });
+
   app.use(express.json({ limit: '5mb' }));
 
   const server = http.createServer(app);
   attachWebSocketGateway(server);
   registerRoutes(app);
+
+  // Explicit JSON 404 for unknown API endpoints before SPA routing
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found' });
+  });
 
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
@@ -31,8 +52,9 @@ async function startServer() {
     });
   }
 
-  server.listen(3000, '0.0.0.0', () => {
-    console.log('VornRoom server listening on http://0.0.0.0:3000');
+  const port = Number(process.env['PORT']) || 3000;
+  server.listen(port, '0.0.0.0', () => {
+    console.log(`VornRoom server listening on http://0.0.0.0:${port}`);
   });
 }
 

@@ -81,7 +81,30 @@ export function getOnlineMediaStates(sessionId: string) {
 }
 
 export function attachWebSocketGateway(server: HttpServer) {
-  const wss = new WebSocketServer({ server, path: '/ws' });
+  const wss = new WebSocketServer({
+    server,
+    path: '/ws',
+    maxPayload: 256 * 1024,
+    verifyClient: (info, done) => {
+      const origin = info.origin;
+      if (!origin) {
+        done(true);
+        return;
+      }
+      try {
+        const originHost = new URL(origin).host.toLowerCase();
+        const reqHost = String(info.req.headers.host || '').toLowerCase();
+        const appUrl = process.env['APP_URL'] ? new URL(process.env['APP_URL']).host.toLowerCase() : '';
+        if (originHost === reqHost || (appUrl && originHost === appUrl) || originHost.startsWith('localhost:')) {
+          done(true);
+          return;
+        }
+      } catch {
+        // reject malformed origins
+      }
+      done(false, 403, 'Invalid WebSocket origin');
+    },
+  });
 
   wss.on('connection', async (ws, req) => {
     try {
@@ -189,7 +212,8 @@ export function attachWebSocketGateway(server: HttpServer) {
 
           if (msg.event === 'webrtc:signal') {
             const targetKey = String(payload['targetKey'] || '');
-            if (targetKey) {
+            const peersMap = roomClients.get(tokenPayload.sessionId);
+            if (targetKey && targetKey !== tokenPayload.participantKey && peersMap?.has(targetKey)) {
               sendToParticipant(tokenPayload.sessionId, targetKey, 'webrtc:signal', {
                 fromKey: tokenPayload.participantKey,
                 signal: payload['signal'],
@@ -291,9 +315,11 @@ export function attachWebSocketGateway(server: HttpServer) {
               tokenPayload.capabilities.includes('room.draw_whiteboard');
             if (!canDraw) return;
 
-            const objectId = String(payload['objectId'] || '');
-            const opType = String(payload['opType'] || 'add');
-            const pageIndex = Number(payload['pageIndex'] ?? 0);
+            const objectId = String(payload['objectId'] || '').slice(0, 120);
+            const rawOpType = String(payload['opType'] || 'add');
+            const opType = ['add', 'update', 'delete', 'clear'].includes(rawOpType) ? rawOpType : 'add';
+            const rawPage = Number(payload['pageIndex'] ?? 0);
+            const pageIndex = Number.isFinite(rawPage) ? Math.max(0, Math.min(9, Math.trunc(rawPage))) : 0;
             if (!objectId) return;
 
             const latest = await db

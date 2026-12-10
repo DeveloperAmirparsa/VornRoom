@@ -1,10 +1,19 @@
 import crypto from 'node:crypto';
+import dns from 'node:dns/promises';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import type { NextFunction, Request, Response } from 'express';
+import { and, eq } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import { auditEvents, webhookDeliveries, webhookEndpoints } from '../db/schema.ts';
-import { and, eq } from 'drizzle-orm';
+
+const execFileAsync = promisify(execFile);
+const require = createRequire(import.meta.url);
 
 const EPHEMERAL_ROOM_SECRET = crypto.randomBytes(32).toString('hex');
 const EPHEMERAL_WEBHOOK_SECRET = crypto.randomBytes(32).toString('hex');
@@ -157,6 +166,10 @@ export function resolveSafeStoragePath(storageKey: string): string {
   return resolved;
 }
 
+export function isUuidString(value: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+}
+
 export function detectAllowedMimeFromBuffer(
   buf: Buffer,
   declaredMime: string,
@@ -175,6 +188,9 @@ export function detectAllowedMimeFromBuffer(
   if (buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP') {
     return { valid: true, mime: 'image/webp' };
   }
+  if (buf.length >= 8 && buf.subarray(4, 8).toString('ascii') === 'ftyp') {
+    return { valid: true, mime: 'video/mp4' };
+  }
   if (hex.startsWith('1a45dfa3')) {
     return { valid: true, mime: 'video/webm' };
   }
@@ -182,6 +198,145 @@ export function detectAllowedMimeFromBuffer(
     return { valid: true, mime: declaredMime };
   }
   return { valid: false, mime: declaredMime };
+}
+
+export function resolveFfmpegPath(): string {
+  const envPath = process.env['FFMPEG_PATH']?.trim();
+  if (envPath && fs.existsSync(envPath)) return envPath;
+  if (fs.existsSync('/usr/bin/ffmpeg')) return '/usr/bin/ffmpeg';
+  try {
+    const staticBin = require('ffmpeg-static') as string | null;
+    if (staticBin && fs.existsSync(staticBin)) return staticBin;
+  } catch {
+    // Fallback to PATH lookup
+  }
+  return 'ffmpeg';
+}
+
+export async function transcodeVideoBufferToMp4(
+  inputBuffer: Buffer,
+  recordingId: string,
+  outputMp4Path: string,
+): Promise<{ sizeBytes: number }> {
+  const safeRecId = recordingId.replace(/[^a-zA-Z0-9_-]/g, '');
+  const detected = detectAllowedMimeFromBuffer(inputBuffer, 'video/webm');
+  if (!detected.valid || (detected.mime !== 'video/mp4' && detected.mime !== 'video/webm')) {
+    throw new Error('Uploaded stream must be a valid WebM or MP4 video container.');
+  }
+
+  const ffmpegBin = resolveFfmpegPath();
+
+  if (detected.mime === 'video/mp4') {
+    const tmpIn = path.join(os.tmpdir(), `vorn-rec-${safeRecId}-${Date.now()}.mp4`);
+    try {
+      fs.writeFileSync(tmpIn, inputBuffer);
+      try {
+        await execFileAsync(
+          ffmpegBin,
+          ['-y', '-i', tmpIn, '-c', 'copy', '-movflags', '+faststart', outputMp4Path],
+          { timeout: 60_000, maxBuffer: 8 * 1024 * 1024 },
+        );
+      } catch {
+        fs.writeFileSync(outputMp4Path, inputBuffer);
+      }
+      const stat = fs.statSync(outputMp4Path);
+      return { sizeBytes: stat.size };
+    } finally {
+      if (fs.existsSync(tmpIn)) fs.unlinkSync(tmpIn);
+    }
+  }
+
+  const tmpWebm = path.join(os.tmpdir(), `vorn-rec-${safeRecId}-${Date.now()}.webm`);
+  try {
+    fs.writeFileSync(tmpWebm, inputBuffer);
+    await execFileAsync(
+      ffmpegBin,
+      [
+        '-y',
+        '-i',
+        tmpWebm,
+        '-c:v',
+        'libx264',
+        '-preset',
+        'veryfast',
+        '-crf',
+        '23',
+        '-pix_fmt',
+        'yuv420p',
+        '-vf',
+        'scale=trunc(iw/2)*2:trunc(ih/2)*2',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '128k',
+        '-movflags',
+        '+faststart',
+        outputMp4Path,
+      ],
+      { timeout: 120_000, maxBuffer: 10 * 1024 * 1024 },
+    );
+    const stat = fs.statSync(outputMp4Path);
+    return { sizeBytes: stat.size };
+  } finally {
+    if (fs.existsSync(tmpWebm)) fs.unlinkSync(tmpWebm);
+  }
+}
+
+function isPrivateIpAddress(ip: string): boolean {
+  const normalized = ip.trim().toLowerCase();
+  if (normalized.startsWith('::ffff:')) {
+    return isPrivateIpAddress(normalized.slice(7));
+  }
+  const ipType = net.isIP(normalized);
+  if (ipType === 4) {
+    const parts = normalized.split('.').map(Number);
+    if (parts.length !== 4 || parts.some((n) => Number.isNaN(n))) return true;
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true; // link-local / cloud metadata
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
+    if (a >= 224) return true; // multicast / reserved
+    return false;
+  }
+  if (ipType === 6) {
+    if (normalized === '::' || normalized === '::1') return true;
+    if (normalized.startsWith('fe80:') || normalized.startsWith('fc') || normalized.startsWith('fd')) return true;
+    return false;
+  }
+  return true;
+}
+
+export async function assertSafeWebhookUrl(rawUrl: string): Promise<URL> {
+  const parsed = new URL(rawUrl);
+  if (parsed.protocol !== 'https:') {
+    throw new Error('Webhook URL must use HTTPS.');
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('Webhook URL must not embed credentials.');
+  }
+  const hostname = parsed.hostname.toLowerCase();
+  if (
+    hostname === 'localhost' ||
+    hostname.endsWith('.localhost') ||
+    hostname.endsWith('.internal') ||
+    hostname.endsWith('.local') ||
+    hostname === '0.0.0.0'
+  ) {
+    throw new Error('Private or internal webhook destinations are blocked.');
+  }
+  if (net.isIP(hostname) !== 0) {
+    if (isPrivateIpAddress(hostname)) {
+      throw new Error('Private IP webhook destinations are blocked.');
+    }
+    return parsed;
+  }
+  const resolved = await dns.lookup(hostname, { all: true });
+  if (!resolved.length || resolved.some((entry) => isPrivateIpAddress(entry.address))) {
+    throw new Error('Webhook hostname resolves to a private or unreachable network.');
+  }
+  return parsed;
 }
 
 export async function recordAuditEvent(params: {
@@ -238,31 +393,21 @@ export async function dispatchWebhookEvent(
 
       let statusCode = 200;
       try {
-        const parsed = new URL(ep.url);
-        const hostname = parsed.hostname.toLowerCase();
-        const isPrivate =
-          hostname === 'localhost' ||
-          hostname === '127.0.0.1' ||
-          hostname === '169.254.169.254' ||
-          hostname.startsWith('10.') ||
-          hostname.startsWith('192.168.');
-        if ((parsed.protocol === 'https:' || parsed.protocol === 'http:') && !isPrivate) {
-          const resp = await fetch(ep.url, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'X-VornRoom-Signature': `sha256=${signature}`,
-              'X-VornRoom-Event': eventType,
-            },
-            body: bodyStr,
-            signal: AbortSignal.timeout(4000),
-          });
-          statusCode = resp.status;
-        } else {
-          statusCode = 403;
-        }
-      } catch {
-        statusCode = 502;
+        const safeUrl = await assertSafeWebhookUrl(ep.url);
+        const resp = await fetch(safeUrl.toString(), {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-VornRoom-Signature': `sha256=${signature}`,
+            'X-VornRoom-Event': eventType,
+          },
+          body: bodyStr,
+          redirect: 'error',
+          signal: AbortSignal.timeout(4000),
+        });
+        statusCode = resp.status;
+      } catch (err) {
+        statusCode = err instanceof Error && err.message.includes('blocked') ? 403 : 502;
       }
 
       await db.insert(webhookDeliveries).values({
