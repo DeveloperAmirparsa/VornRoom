@@ -54,14 +54,14 @@ function validateUsernameFormat(username: string, minLen: number): string | null
     return `نام کاربری باید بین ${minLen} تا ۴۰ کاراکتر باشد.`;
   }
   if (!/^[a-z0-9][a-z0-9._-]*[a-z0-9]$/.test(username) && !(minLen <= 2 && /^[a-z0-9]+$/.test(username))) {
-    return 'نام کاربری فقط می‌تواند شامل حروف انگلیسی، اعداد، نقطه، خط تیره و زیرخط باشد.';
+    return 'نام کاربری فقط می‌تونه حرف انگلیسی، عدد، نقطه، خط تیره و زیرخط داشته باشه.';
   }
   if (/[._-]{2}/.test(username)) {
-    return 'نام کاربری نمی‌تواند دو علامت متوالی داشته باشد.';
+    return 'نام کاربری نباید دو علامت پشت سر هم داشته باشه.';
   }
   const reserved = new Set(['admin', 'root', 'system', 'guest', 'support', 'api', 'null', 'undefined']);
   if (reserved.has(username)) {
-    return 'این نام کاربری رزرو شده است.';
+    return 'این نام کاربری رزرو شده؛ یکی دیگه انتخاب کن.';
   }
   return null;
 }
@@ -265,7 +265,7 @@ export function registerAuthRoutes(app: Express) {
       }
 
       if (password !== confirmPassword) {
-        res.status(400).json({ error: 'رمز عبور و تکرار آن یکسان نیستند.' });
+        res.status(400).json({ error: 'رمز و تکرارش با هم نمی‌خونن.' });
         return;
       }
 
@@ -283,13 +283,13 @@ export function registerAuthRoutes(app: Express) {
       }
 
       if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-        res.status(400).json({ error: 'فرمت ایمیل واردشده معتبر نیست.' });
+        res.status(400).json({ error: 'ایمیل رو درست وارد نکردی؛ یه نگاه دیگه بنداز.' });
         return;
       }
 
       const existingByUsername = await db.select().from(users).where(eq(users.username, username)).limit(1);
       if (existingByUsername.length > 0) {
-        res.status(409).json({ error: 'این نام کاربری قبلاً ثبت شده است.' });
+        res.status(409).json({ error: 'این نام کاربری قبلاً گرفته شده؛ یکی دیگه امتحان کن.' });
         return;
       }
 
@@ -360,7 +360,7 @@ export function registerAuthRoutes(app: Express) {
     try {
       const settings = await ensurePlatformSettings();
       if (!settings.featureFlags.registration || !settings.registration.allowRegistration) {
-        res.status(403).json({ error: 'ثبت‌نام عمومی در حال حاضر توسط مدیر پلتفرم غیرفعال شده است.' });
+        res.status(403).json({ error: 'ثبت‌نام عمومی فعلاً بسته‌ست. با مدیر پلتفرم تماس بگیر.' });
         return;
       }
 
@@ -386,7 +386,7 @@ export function registerAuthRoutes(app: Express) {
       }
 
       if (password !== confirmPassword) {
-        res.status(400).json({ error: 'رمز عبور و تکرار رمز عبور مطابقت ندارند.' });
+        res.status(400).json({ error: 'رمز و تکرارش با هم نمی‌خونن.' });
         return;
       }
 
@@ -404,17 +404,17 @@ export function registerAuthRoutes(app: Express) {
       }
 
       if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-        res.status(400).json({ error: 'فرمت ایمیل واردشده معتبر نیست.' });
+        res.status(400).json({ error: 'ایمیل رو درست وارد نکردی؛ یه نگاه دیگه بنداز.' });
         return;
       }
 
       const existingUsers = await db.select().from(users);
       if (existingUsers.some((u) => (u.username || '').toLowerCase() === username)) {
-        res.status(409).json({ error: 'این نام کاربری قبلاً انتخاب شده است.' });
+        res.status(409).json({ error: 'این نام کاربری قبلاً گرفته شده؛ یکی دیگه امتحان کن.' });
         return;
       }
       if (email && existingUsers.some((u) => (u.email || '').toLowerCase() === email && u.status !== 'deleted')) {
-        res.status(409).json({ error: 'این ایمیل قبلاً در پلتفرم ثبت شده است.' });
+        res.status(409).json({ error: 'با این ایمیل قبلاً حساب ساخته شده. شاید باید وارد بشی؟' });
         return;
       }
 
@@ -475,7 +475,7 @@ export function registerAuthRoutes(app: Express) {
       });
     } catch (error) {
       console.error('Register error:', error);
-      res.status(500).json({ error: 'ثبت‌نام ناموفق بود.' });
+      res.status(500).json({ error: 'ثبت‌نام انجام نشد. دوباره امتحان کن.' });
     }
   });
 
@@ -488,7 +488,7 @@ export function registerAuthRoutes(app: Express) {
       const rememberMe = Boolean(req.body?.rememberMe);
 
       if (!identifier || !password) {
-        res.status(400).json({ error: 'نام کاربری و رمز عبور الزامی هستند.' });
+        res.status(400).json({ error: 'نام کاربری و رمز رو بنویس.' });
         return;
       }
 
@@ -508,7 +508,7 @@ export function registerAuthRoutes(app: Express) {
           severity: 'warning',
           req,
         });
-        res.status(401).json({ error: 'نام کاربری یا رمز عبور نادرست است.' });
+        res.status(401).json({ error: 'نام کاربری یا رمز درست نیست.' });
         return;
       }
 
@@ -524,8 +524,8 @@ export function registerAuthRoutes(app: Express) {
         res.status(403).json({
           error:
             target.status === 'suspended'
-              ? 'حساب کاربری شما توسط مدیر پلتفرم معلق شده است.'
-              : 'این حساب کاربری غیرفعال است.',
+              ? 'حسابت توسط مدیر پلتفرم معلق شده.'
+              : 'این حساب فعال نیست.',
         });
         return;
       }
@@ -533,7 +533,7 @@ export function registerAuthRoutes(app: Express) {
       if (target.lockedUntil && new Date(target.lockedUntil).getTime() > Date.now()) {
         const minsLeft = Math.max(1, Math.ceil((new Date(target.lockedUntil).getTime() - Date.now()) / 60_000));
         res.status(423).json({
-          error: `حساب به دلیل تلاش‌های ناموفق موقتاً قفل شده است. لطفاً ${minsLeft} دقیقه دیگر تلاش کنید.`,
+          error: `چند بار پشت سر هم اشتباه زدی و حساب موقتاً قفل شد. ${minsLeft} دقیقه دیگه دوباره امتحان کن.`,
           lockedUntil: target.lockedUntil,
         });
         return;
@@ -566,8 +566,8 @@ export function registerAuthRoutes(app: Express) {
 
         res.status(shouldLock ? 423 : 401).json({
           error: shouldLock
-            ? `تعداد تلاش‌های ناموفق از حد مجاز گذشت و حساب به مدت ${lockMinutes} دقیقه قفل شد.`
-            : 'نام کاربری یا رمز عبور نادرست است.',
+            ? `تعداد تلاش‌های اشتباه از حد مجاز گذشت و حساب ${lockMinutes} دقیقه قفل شد.`
+            : 'نام کاربری یا رمز درست نیست.',
         });
         return;
       }
@@ -585,7 +585,7 @@ export function registerAuthRoutes(app: Express) {
             severity: 'warning',
             req,
           });
-          res.status(401).json({ error: 'کد تایید دو مرحله‌ای معتبر نیست.', mfaRequired: true });
+          res.status(401).json({ error: 'کد تأیید درست نیست؛ یه بار دیگه بزن.', mfaRequired: true });
           return;
         }
       }
@@ -625,7 +625,7 @@ export function registerAuthRoutes(app: Express) {
       });
     } catch (error) {
       console.error('Login error:', error);
-      res.status(500).json({ error: 'ورود با خطا مواجه شد.' });
+      res.status(500).json({ error: 'ورود انجام نشد. دوباره امتحان کن.' });
     }
   });
 
@@ -633,7 +633,7 @@ export function registerAuthRoutes(app: Express) {
     try {
       const settings = await ensurePlatformSettings();
       if (!settings.featureFlags.guestMode || !settings.registration.allowGuestMode) {
-        res.status(403).json({ error: 'حالت مهمان در حال حاضر غیرفعال است.' });
+        res.status(403).json({ error: 'ورود مهمان فعلاً بسته‌ست.' });
         return;
       }
 
@@ -686,7 +686,7 @@ export function registerAuthRoutes(app: Express) {
       });
     } catch (error) {
       console.error('Guest session error:', error);
-      res.status(500).json({ error: 'ایجاد نشست مهمان ناموفق بود.' });
+      res.status(500).json({ error: 'نشست مهمان ساخته نشد.' });
     }
   });
 
@@ -846,7 +846,7 @@ export function registerAuthRoutes(app: Express) {
         .limit(1);
 
       if (!resetRow || resetRow.usedAt || new Date(resetRow.expiresAt).getTime() <= Date.now()) {
-        res.status(400).json({ error: 'توکن بازیابی نامعتبر یا منقضی شده است.' });
+        res.status(400).json({ error: 'کد بازیابی درست نیست یا منقضی شده.' });
         return;
       }
 
@@ -880,7 +880,7 @@ export function registerAuthRoutes(app: Express) {
       res.json({ ok: true });
     } catch (error) {
       console.error('Reset password error:', error);
-      res.status(500).json({ error: 'بازیابی رمز عبور ناموفق بود.' });
+      res.status(500).json({ error: 'رمز عوض نشد. دوباره امتحان کن.' });
     }
   });
 
@@ -892,7 +892,7 @@ export function registerAuthRoutes(app: Express) {
       if (req.body?.displayName !== undefined) {
         const dn = String(req.body.displayName).trim().slice(0, 120);
         if (!dn) {
-          res.status(400).json({ error: 'نام نمایشی نمی‌تواند خالی باشد.' });
+          res.status(400).json({ error: 'اسم نمایشی نمی‌تونه خالی باشه.' });
           return;
         }
         patch.displayName = dn;
@@ -918,7 +918,7 @@ export function registerAuthRoutes(app: Express) {
       if (req.body?.email !== undefined) {
         const email = String(req.body.email || '').trim().toLowerCase().slice(0, 160);
         if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-          res.status(400).json({ error: 'فرمت ایمیل نامعتبر است.' });
+          res.status(400).json({ error: 'ایمیل رو درست وارد نکردی.' });
           return;
         }
         if (email) {
@@ -958,7 +958,7 @@ export function registerAuthRoutes(app: Express) {
         return;
       }
       if (userRow.passwordHash && !verifyPassword(currentPassword, userRow.passwordHash)) {
-        res.status(401).json({ error: 'رمز عبور فعلی نادرست است.' });
+        res.status(401).json({ error: 'رمز فعلی درست نیست.' });
         return;
       }
 
@@ -1011,7 +1011,7 @@ export function registerAuthRoutes(app: Express) {
       }
 
       if (userRow.passwordHash && !verifyPassword(currentPassword, userRow.passwordHash)) {
-        res.status(401).json({ error: 'رمز عبور فعلی اشتباه است.' });
+        res.status(401).json({ error: 'رمز فعلی درست نیست.' });
         return;
       }
 
@@ -1140,7 +1140,7 @@ export function registerAuthRoutes(app: Express) {
         return;
       }
       if (!verifyTotpCode(userRow.mfaSecret, code)) {
-        res.status(400).json({ error: 'کد تایید واردشده نامعتبر است.' });
+        res.status(400).json({ error: 'این کد درست نیست؛ دوباره بزن.' });
         return;
       }
       const [updated] = await db
@@ -1171,7 +1171,7 @@ export function registerAuthRoutes(app: Express) {
         return;
       }
       if (userRow.passwordHash && !verifyPassword(currentPassword, userRow.passwordHash)) {
-        res.status(401).json({ error: 'رمز عبور فعلی نادرست است.' });
+        res.status(401).json({ error: 'رمز فعلی درست نیست.' });
         return;
       }
       const [updated] = await db

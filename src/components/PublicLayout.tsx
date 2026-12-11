@@ -17,7 +17,7 @@ interface PublicLayoutProps {
 const THEME_OPTIONS = [
   { id: 'light', icon: Sun, fa: 'روشن', en: 'Light' },
   { id: 'dark', icon: Moon, fa: 'تاریک', en: 'Dark' },
-  { id: 'system', icon: Monitor, fa: 'خود گوشی', en: 'System' },
+  { id: 'system', icon: Monitor, fa: 'مثل دستگاهم', en: 'System' },
 ] as const;
 
 export const PublicLayout: React.FC<PublicLayoutProps> = ({ children, onOpenAuth }) => {
@@ -125,7 +125,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children, onOpenAuth
                   className="hidden lg:inline-flex items-center gap-1.5 h-11 px-3 rounded-[var(--radius-panel)] border border-[var(--color-rule)] text-[0.75rem] font-semibold whitespace-nowrap cursor-pointer hover:border-[var(--color-rule-strong)]"
                 >
                   <Shield className="w-3.5 h-3.5 text-[var(--color-accent)]" aria-hidden="true" />
-                  <span>{isFa ? 'مرکز کنترل' : 'Console'}</span>
+                  <span>{isFa ? 'پنل من' : 'Console'}</span>
                 </button>
               )}
               {isGuest && (
@@ -134,7 +134,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children, onOpenAuth
                   onClick={() => void signOut()}
                   className="hidden sm:inline-flex h-11 px-3 rounded-[var(--radius-panel)] text-[0.75rem] font-medium text-[var(--color-muted)] whitespace-nowrap cursor-pointer hover:text-[var(--color-ink)]"
                 >
-                  {isFa ? 'خروج مهمان' : 'Exit guest'}
+                  {isFa ? 'خروج از حالت مهمان' : 'Exit guest'}
                 </button>
               )}
               <button
@@ -183,7 +183,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children, onOpenAuth
                   onClick={() => go('/super-admin')}
                   className="w-full min-h-[46px] flex items-center justify-between gap-3 py-2.5 border-t border-[var(--color-rule)] text-sm font-medium text-start cursor-pointer"
                 >
-                  <span className="whitespace-nowrap">{isFa ? 'مرکز کنترل مدیر کل' : 'Super admin console'}</span>
+                  <span className="whitespace-nowrap">{isFa ? 'پنل مدیر کل' : 'Super admin console'}</span>
                   <Shield className="w-4 h-4 text-[var(--color-accent)]" aria-hidden="true" />
                 </button>
               )}
@@ -217,7 +217,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children, onOpenAuth
             </div>
             <button
               type="button"
-              aria-label={isFa ? 'بستن اطلاعیه' : 'Dismiss announcement'}
+              aria-label={isFa ? 'بستن این پیام' : 'Dismiss announcement'}
               onClick={() => setDismissedIds((prev) => [...prev, visible[0].id])}
               className="shrink-0 text-[var(--color-muted)] hover:text-[var(--color-ink)] cursor-pointer"
             >
@@ -239,7 +239,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children, onOpenAuth
               </div>
               <p className="hl-body max-w-[34rem]">
                 {isFa
-                  ? 'یک اتاق زنده برای کلاس، وبینار و جلسه تیمی: تخته سفید مشترک، حضور و غیاب با ساعت سرور و فروش بلیط به تومان.'
+                  ? 'یه اتاق زنده برای کلاس، وبینار و جلسه‌ی تیمی: تخته سفید مشترک، حضور و غیاب دقیق و فروش بلیط به تومان. همه‌چی یه‌جا.'
                   : 'A live room for classes, webinars and team meetings: shared whiteboard, server-timestamped attendance, and ticketing in Toman.'}
               </p>
             </div>
@@ -259,7 +259,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children, onOpenAuth
             </div>
 
             <div>
-              <h2 className="hl-meta mb-2">{isFa ? 'راهنما و تماس' : 'Support'}</h2>
+              <h2 className="hl-meta mb-2">{isFa ? 'کمک و ارتباط' : 'Support'}</h2>
               {navItems.slice(3).map((item) => (
                 <button
                   key={item.path}
@@ -314,7 +314,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children, onOpenAuth
               <span className="mx-2" aria-hidden="true">
                 ·
               </span>
-              {isFa ? 'فقط وقتی میزبان بخواد، هوش مصنوعی روشن می‌شه' : 'AI only with host consent'}
+              {isFa ? 'هوش مصنوعی فقط با اجازه‌ی میزبان روشن می‌شه' : 'AI only with host consent'}
             </p>
           </div>
         </div>

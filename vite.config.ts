@@ -28,6 +28,11 @@ export default defineConfig(() => {
         },
       },
     ],
+    build: {
+      target: 'es2022',
+      cssCodeSplit: true,
+      chunkSizeWarningLimit: 700,
+    },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),

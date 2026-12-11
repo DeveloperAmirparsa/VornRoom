@@ -497,7 +497,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
       if (!navigator.mediaDevices?.getUserMedia) {
         setDeviceWarning(
           isFa
-            ? 'مرورگر شما اجازه دسترسی مستقیم به دوربین و صدا را نمی‌دهد.'
+            ? 'مرورگرت اجازه‌ی دسترسی مستقیم به دوربین و میکروفون رو نمی‌ده.'
             : 'Browser media capture API is unavailable in this environment.',
         );
         return;
@@ -553,13 +553,13 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
         if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
           setDeviceWarning(
             isFa
-              ? 'دسترسی دوربین یا صدا بسته است؛ می‌توانید بدون تصویر وارد شوید.'
+              ? 'دسترسی دوربین یا میکروفون بسته‌ست؛ مشکلی نیست، بدون تصویر هم می‌تونی بیای تو.'
               : 'Camera or microphone permission was denied. You can join in listener mode.',
           );
         } else {
           setDeviceWarning(
             isFa
-              ? 'دوربین یا میکروفون پیدا نشد؛ همچنان می‌توانید وارد اتاق شوید.'
+              ? 'دوربین یا میکروفونی پیدا نکردم؛ بازم می‌تونی وارد اتاق بشی.'
               : 'No active camera/microphone detected; you can still join.',
           );
         }
@@ -629,7 +629,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
     try {
       const resp = await roomFetch(`/api/rooms/${sessionId}/state`);
       if (resp.status === 403) {
-        setKickedMessage(isFa ? 'دسترسی شما به اتاق بسته شد.' : 'Your access to this room was revoked.');
+        setKickedMessage(isFa ? 'میزبان دسترسی‌ت به این اتاق رو بسته.' : 'Your access to this room was revoked.');
         return;
       }
       if (!resp.ok) return;
@@ -871,7 +871,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
                   tr.enabled = false;
                 });
                 setMicEnabled(false);
-                setRoomNotice(isFa ? 'میزبان میکروفون شما را بست.' : 'Your microphone was muted by the host.');
+                setRoomNotice(isFa ? 'میزبان میکروفونت رو بست.' : 'Your microphone was muted by the host.');
               }
               void loadRoomState();
               break;
@@ -883,7 +883,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
                   tr.enabled = false;
                 });
                 setCamEnabled(false);
-                setRoomNotice(isFa ? 'میزبان دوربین شما را بست.' : 'Your camera was disabled by the host.');
+                setRoomNotice(isFa ? 'میزبان دوربینت رو بست.' : 'Your camera was disabled by the host.');
               }
               void loadRoomState();
               break;
@@ -894,10 +894,10 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
               setKickedMessage(
                 msg.event === 'room:closed'
                   ? isFa
-                    ? 'جلسه تمام شد.'
+                    ? 'جلسه تموم شد. مرسی که بودی!'
                     : 'The session has ended.'
                   : isFa
-                    ? 'شما از اتاق خارج شدید.'
+                    ? 'از اتاق خارج شدی.'
                     : 'You were removed from this room.',
               );
               break;
@@ -1185,7 +1185,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
 
   const toggleMic = async () => {
     if (me?.micMutedByHost) {
-      showNotice(isFa ? 'میکروفون توسط میزبان بسته شده.' : 'Microphone locked by host.');
+      showNotice(isFa ? 'میزبان میکروفون رو بسته.' : 'Microphone locked by host.');
       return;
     }
     const next = !micEnabled;
@@ -1201,7 +1201,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
           await syncTrackToPeers(track, localStreamRef.current);
         }
       } catch {
-        showNotice(isFa ? 'دسترسی به میکروفون امکان‌پذیر نیست.' : 'Unable to access microphone.');
+        showNotice(isFa ? 'به میکروفون دسترسی نداریم. اجازه‌ش رو تو مرورگر چک کن.' : 'Unable to access microphone.');
         return;
       }
     }
@@ -1214,7 +1214,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
 
   const toggleCam = async () => {
     if (me?.camDisabledByHost) {
-      showNotice(isFa ? 'دوربین توسط میزبان بسته شده.' : 'Camera disabled by host.');
+      showNotice(isFa ? 'میزبان دوربین رو بسته.' : 'Camera disabled by host.');
       return;
     }
     const next = audioOnly ? true : !camEnabled;
@@ -1239,7 +1239,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
           await syncTrackToPeers(vTrack, localStreamRef.current);
         }
       } catch {
-        showNotice(isFa ? 'دسترسی به دوربین امکان‌پذیر نیست.' : 'Unable to access camera.');
+        showNotice(isFa ? 'به دوربین دسترسی نداریم. اجازه‌ش رو تو مرورگر چک کن.' : 'Unable to access camera.');
         return;
       }
     }
@@ -1281,7 +1281,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
       return;
     }
     if (!navigator.mediaDevices?.getDisplayMedia) {
-      showNotice(isFa ? 'مرورگر از اشتراک صفحه پشتیبانی نمی‌کند.' : 'Screen sharing is unavailable in this browser.');
+      showNotice(isFa ? 'این مرورگر اشتراک صفحه رو پشتیبانی نمی‌کنه.' : 'Screen sharing is unavailable in this browser.');
       return;
     }
     try {
@@ -1333,10 +1333,10 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
         handleLeaveRoom();
       } else {
         const d = await resp.json().catch(() => ({}));
-        showNotice(d.error || (isFa ? 'بستن جلسه انجام نشد.' : 'Failed to close session.'));
+        showNotice(d.error || (isFa ? 'جلسه بسته نشد. دوباره امتحان کن.' : 'Failed to close session.'));
       }
     } catch {
-      showNotice(isFa ? 'خطای ارتباط با سرور.' : 'Network error ending session.');
+      showNotice(isFa ? 'ارتباط با سرور قطع شد. اینترنتت رو چک کن.' : 'Network error ending session.');
     }
   };
 
@@ -1349,7 +1349,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
     });
     if (!resp.ok) {
       const d = await resp.json().catch(() => ({}));
-      showNotice(d.error || (isFa ? 'عملیات انجام نشد.' : 'Moderation action failed.'));
+      showNotice(d.error || (isFa ? 'این کار انجام نشد. دوباره امتحان کن.' : 'Moderation action failed.'));
       return;
     }
     void loadRoomState();
@@ -1360,7 +1360,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
     const rawText = chatInput.trim();
     if (!rawText) return;
     if (wsRef.current?.readyState !== WebSocket.OPEN) {
-      showNotice(isFa ? 'اتصال برقرار نیست؛ لطفاً کمی صبر کنید.' : 'Reconnecting — message not sent.');
+      showNotice(isFa ? 'اتصال قطعه؛ پیامت نرفت. چند لحظه صبر کن.' : 'Reconnecting — message not sent.');
       return;
     }
     let bodyToSend = rawText;
@@ -1368,7 +1368,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
       try {
         bodyToSend = await encryptRoomText(e2eeKeyRef.current, rawText);
       } catch {
-        showNotice(isFa ? 'خطا در رمزنگاری پیام.' : 'Encryption error.');
+        showNotice(isFa ? 'پیام رمز نشد؛ دوباره بفرست.' : 'Encryption error.');
         return;
       }
     }
@@ -1388,7 +1388,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
     });
     if (!resp.ok) {
       const d = await resp.json().catch(() => ({}));
-      showNotice(d.error || (isFa ? 'ارسال سوال ناموفق بود.' : 'Unable to submit question.'));
+      showNotice(d.error || (isFa ? 'سؤالت ارسال نشد.' : 'Unable to submit question.'));
       return;
     }
     setQaInput('');
@@ -1402,7 +1402,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
     });
     if (!resp.ok) {
       const d = await resp.json().catch(() => ({}));
-      showNotice(d.error || (isFa ? 'به‌روزرسانی سوال ناموفق بود.' : 'Unable to update question.'));
+      showNotice(d.error || (isFa ? 'سؤال به‌روز نشد.' : 'Unable to update question.'));
       return;
     }
     if (payload.status === 'answered') {
@@ -1419,7 +1419,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
       .map((s) => s.trim())
       .filter(Boolean);
     if (!pollQuestion.trim() || opts.length < 2) {
-      setPollFormError(isFa ? 'متن سوال و حداقل ۲ گزینه لازم است.' : 'Enter a question and at least 2 options.');
+      setPollFormError(isFa ? 'یه سؤال بنویس و حداقل دو تا گزینه بذار.' : 'Enter a question and at least 2 options.');
       return;
     }
     const safeCorrectIdx = pollIsQuiz ? Math.min(Math.max(0, pollCorrectIdx), opts.length - 1) : null;
@@ -1436,7 +1436,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
     });
     if (!resp.ok) {
       const d = await resp.json().catch(() => ({}));
-      setPollFormError(d.error || (isFa ? 'ایجاد نظرسنجی ناموفق بود.' : 'Unable to create poll.'));
+      setPollFormError(d.error || (isFa ? 'نظرسنجی ساخته نشد.' : 'Unable to create poll.'));
       return;
     }
     setPollQuestion('');
@@ -1462,7 +1462,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
     });
     if (!resp.ok) {
       const d = await resp.json().catch(() => ({}));
-      showNotice(d.error || (isFa ? 'ثبت رأی انجام نشد.' : 'Unable to submit vote.'));
+      showNotice(d.error || (isFa ? 'رأیت ثبت نشد.' : 'Unable to submit vote.'));
       return;
     }
     void loadRoomState();
@@ -1490,7 +1490,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
     const resp = await roomFetch(`/api/rooms/${sessionId}/files/${asset.id}/signed-url`);
     if (!resp.ok) {
       const d = await resp.json().catch(() => ({}));
-      showNotice(d.error || (isFa ? 'باز کردن فایل ناموفق بود.' : 'Unable to open file.'));
+      showNotice(d.error || (isFa ? 'فایل باز نشد.' : 'Unable to open file.'));
       return;
     }
     const data = await resp.json();
@@ -1526,7 +1526,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
       .map((s) => s.trim())
       .filter(Boolean);
     if (names.length === 0) {
-      showNotice(isFa ? 'حداقل یک نام گروه بنویسید.' : 'Enter at least one breakout room name.');
+      showNotice(isFa ? 'حداقل یه اسم برای گروه‌ها بنویس.' : 'Enter at least one breakout room name.');
       return;
     }
     const resp = await roomFetch(`/api/rooms/${sessionId}/breakouts`, {
@@ -1577,7 +1577,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
         const d = await resp.json().catch(() => ({}));
         if (resp.ok && d.recording?.status === 'ready') {
           setRecordingMsg(
-            isFa ? 'فایل ضبط با فرمت MP4 در داشبورد ذخیره شد.' : 'MP4 recording saved to dashboard library.',
+            isFa ? 'ضبط شد و فیلم MP4 تو داشبوردت ذخیره شد.' : 'MP4 recording saved to dashboard library.',
           );
         } else {
           setRecordingMsg(d.recording?.failureReason || d.error || 'Recording incomplete.');
@@ -1704,7 +1704,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
         err instanceof Error
           ? err.message
           : isFa
-            ? 'دسترسی میکروفون برای ضبط صدا امکان‌پذیر نیست.'
+            ? 'برای ضبط صدا، دسترسی میکروفون لازمه.'
             : 'Microphone unavailable for recording clip.',
       );
     }
@@ -1773,7 +1773,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
           className="relative z-10 fv-glass rounded-[22px] p-8 text-sm text-[var(--fv-muted)] flex flex-col items-center gap-3"
         >
           <span dir="ltr" className="font-vorn-wordmark text-3xl">{t.brand}</span>
-          <span>{isFa ? 'در حال آماده کردن اتاق...' : 'Loading room details...'}</span>
+          <span>{isFa ? 'دارم اتاق رو آماده می‌کنم…' : 'Loading room details...'}</span>
         </motion.div>
       </div>
     );
@@ -1790,16 +1790,16 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
         >
           <ShieldAlert className="w-10 h-10 text-rose-500 mx-auto" />
           <h1 className="text-xl font-bold">
-            {isFa ? 'اتاق باز نیست' : 'Session Unavailable'}
+            {isFa ? 'این اتاق الان باز نیست' : 'Session Unavailable'}
           </h1>
           <p className="text-sm text-[var(--fv-muted)]">
             {infoError ||
               (roomInfo?.status === 'closed'
                 ? isFa
-                  ? 'این جلسه تمام شده و لینک آن بسته است.'
+                  ? 'این جلسه تموم شده و لینکش دیگه کار نمی‌کنه.'
                   : 'This session has ended.'
                 : isFa
-                  ? 'ورود به این اتاق فعال نیست.'
+                  ? 'فعلاً نمی‌شه وارد این اتاق شد.'
                   : 'Room access is currently disabled.')}
           </p>
           <button
@@ -1807,7 +1807,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
             onClick={() => navigate(firebaseUser ? '/dashboard' : '/')}
             className="h-11 px-6 rounded-[12px] vd-btn-primary text-sm font-semibold cursor-pointer"
           >
-            {isFa ? 'برگشت' : 'Go Back'}
+            {isFa ? 'برگرد' : 'Go Back'}
           </button>
         </motion.div>
       </div>
@@ -1917,10 +1917,10 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
                   <div className="text-sm font-medium">
                     {audioOnly
                       ? isFa
-                        ? 'حالت فقط صدا فعال است'
+                        ? 'حالت «فقط صدا» روشنه'
                         : 'Audio-Only Mode Active'
                       : isFa
-                        ? 'دوربین پیش‌نمایش بسته است'
+                        ? 'دوربین خاموشه'
                         : 'Camera Preview Off'}
                   </div>
                 </div>
@@ -2034,7 +2034,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
 
               <div className="flex items-center justify-between gap-3 pt-1 border-t border-[var(--fv-border)]">
                 <span className="text-[11px] text-[var(--fv-muted)]">
-                  {isFa ? 'برای لپ‌تاپ قدیمی یا اینترنت ضعیف، کم‌مصرف را انتخاب کنید.' : 'On older laptops or weak networks, pick Low power.'}
+                  {isFa ? 'لپ‌تاپت قدیمیه یا اینترنتت ضعیفه؟ حالت کم‌مصرف رو انتخاب کن.' : 'On older laptops or weak networks, pick Low power.'}
                 </span>
                 <PerformanceModeSelect compact />
               </div>
@@ -2063,7 +2063,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
               <div className="space-y-4 pt-2">
                 <div className="rounded-[12px] p-3.5 fv-glass-blue text-xs leading-relaxed">
                   {isFa
-                    ? 'برای ورود به این اتاق ابتدا وارد حساب خود شوید.'
+                    ? 'برای ورود به این اتاق، اول باید وارد حسابت بشی.'
                     : 'Please sign in to join this session.'}
                 </div>
                 <button
@@ -2078,13 +2078,13 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
               <>
                 <div className="space-y-1.5">
                   <label className="text-xs font-medium">
-                    {isFa ? 'نام شما در اتاق' : 'Your display name'}
+                    {isFa ? 'اسمی که تو اتاق دیده می‌شه' : 'Your display name'}
                   </label>
                   <input
                     required
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
-                    placeholder={isFa ? 'نام و نام خانوادگی' : 'Your name...'}
+                    placeholder={isFa ? 'اسم و فامیلی' : 'Your name...'}
                     className="w-full h-11 px-4 rounded-[12px] vd-surface-input text-sm"
                   />
                 </div>
@@ -2108,7 +2108,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between text-xs">
                       <label className="font-medium">
-                        {isFa ? 'کد بلیط وبینار (در صورت داشتن بلیط)' : 'Webinar Ticket Code (optional)'}
+                        {isFa ? 'کد بلیط وبینار (اگه بلیط داری)' : 'Webinar Ticket Code (optional)'}
                       </label>
                       {roomInfo.publicRegistrationEnabled && !ticketCodeInput && (
                         <button
@@ -2116,7 +2116,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
                           onClick={() => navigate(`/webinars?event=${sessionId}`)}
                           className="text-[#935073] dark:text-[#F6DBC0] font-semibold hover:underline cursor-pointer"
                         >
-                          {isFa ? 'خرید / دریافت بلیط' : 'Get Ticket'}
+                          {isFa ? 'بلیط ندارم؛ بگیرم' : 'Get Ticket'}
                         </button>
                       )}
                     </div>
@@ -2139,7 +2139,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
                   />
                   <span>
                     {isFa
-                      ? 'حالت فقط صدا (اینترنت ضعیف)'
+                      ? 'فقط صدا (برای اینترنت ضعیف)'
                       : 'Join in Low-Bandwidth Audio-Only Mode'}
                   </span>
                 </label>
@@ -2152,7 +2152,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
                   disabled={joining}
                   className="w-full h-12 rounded-[12px] vd-btn-primary font-semibold text-sm inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
                 >
-                  <span>{joining ? (isFa ? 'در حال ورود...' : 'Joining...') : t.joinRoom}</span>
+                  <span>{joining ? (isFa ? 'دارم وارد می‌شم…' : 'Joining...') : t.joinRoom}</span>
                   <ArrowRight className={`w-4 h-4 ${isFa ? 'rotate-180' : ''}`} />
                 </motion.button>
               </>
@@ -2180,7 +2180,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
           <h1 className="text-xl font-bold">{session?.title}</h1>
           <p className="text-sm text-[var(--fv-muted)] leading-relaxed">
             {isFa
-              ? 'در صف انتظار هستید. با تایید میزبان خودکار وارد می‌شوید.'
+              ? 'تو صف انتظاری. به‌محض اینکه میزبان تأییدت کنه، خودکار وارد می‌شی.'
               : 'You are in the waiting lobby. Once admitted, the room opens automatically.'}
           </p>
           <button
@@ -2324,7 +2324,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
                   ? 'متصل'
                   : 'Connected'
                 : isFa
-                  ? 'در حال اتصال...'
+                  ? 'دارم وصل می‌شم…'
                   : 'Reconnecting'}
             </span>
           </button>
@@ -2415,7 +2415,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
           <div className="flex flex-wrap items-center gap-3">
             {activeRecording && (
               <span className="text-rose-600 dark:text-rose-300 font-medium">
-                {isFa ? 'در حال ضبط جلسه' : 'Manual session recording active.'}
+                {isFa ? 'جلسه داره ضبط می‌شه' : 'Manual session recording active.'}
               </span>
             )}
             {session?.aiConsentEnabled && (
@@ -2449,7 +2449,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
                     method: 'POST',
                     body: JSON.stringify({ breakoutRoomId: myBreakout.id }),
                   });
-                  if (r.ok) showNotice(isFa ? 'درخواست کمک به مدرس ارسال شد.' : 'Help request sent to host.');
+                  if (r.ok) showNotice(isFa ? 'درخواست کمکت رفت برای مدرس.' : 'Help request sent to host.');
                 }}
                 className="px-2.5 py-1 rounded-[7px] bg-amber-500 text-white font-medium cursor-pointer"
               >
@@ -2463,7 +2463,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
                     body: JSON.stringify({ participantId: me?.id, breakoutRoomId: null }),
                   });
                   if (r.ok) void loadRoomState();
-                  else showNotice(isFa ? 'بازگشت به اتاق اصلی ناموفق بود.' : 'Unable to return to main room.');
+                  else showNotice(isFa ? 'برگشت به اتاق اصلی انجام نشد.' : 'Unable to return to main room.');
                 }}
                 className="px-2.5 py-1 rounded-[7px] vd-btn-primary font-medium cursor-pointer"
               >
@@ -3100,7 +3100,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
                               )}
                             </div>
                             <div className={m.deleted ? 'italic text-[var(--fv-muted)]' : 'leading-relaxed'}>
-                              {m.deleted ? (isFa ? 'پیام پاک شد' : 'Message removed') : displayBody}
+                              {m.deleted ? (isFa ? 'این پیام پاک شد' : 'Message removed') : displayBody}
                             </div>
                           </div>
                         );
@@ -3112,7 +3112,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
                       <input
                         value={chatInput}
                         onChange={(e) => setChatInput(e.target.value)}
-                        placeholder={isFa ? 'پیام بنویسید...' : 'Write a message...'}
+                        placeholder={isFa ? 'یه پیام بنویس…' : 'Write a message...'}
                         className="flex-1 h-10 px-3 rounded-[10px] vd-surface-input text-xs"
                       />
                       <button
@@ -3133,7 +3133,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
                         rows={2}
                         value={qaInput}
                         onChange={(e) => setQaInput(e.target.value)}
-                        placeholder={isFa ? 'سوال خود را بنویسید...' : 'Ask a question...'}
+                        placeholder={isFa ? 'سؤالت رو بنویس…' : 'Ask a question...'}
                         className="w-full p-2.5 rounded-[10px] vd-surface-input text-xs"
                       />
                       <div className="flex items-center justify-between">
@@ -3143,7 +3143,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
                             checked={qaAnonymous}
                             onChange={(e) => setQaAnonymous(e.target.checked)}
                           />
-                          <span>{isFa ? 'ناشناس' : 'Ask anonymously'}</span>
+                          <span>{isFa ? 'ناشناس بپرس' : 'Ask anonymously'}</span>
                         </label>
                         <button
                           type="submit"
@@ -3509,7 +3509,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
                                 body: JSON.stringify({ message: broadcastText.trim() }),
                               });
                               if (!r.ok) {
-                                showNotice(isFa ? 'ارسال پیام انجام نشد.' : 'Broadcast failed.');
+                                showNotice(isFa ? 'پیام نرفت.' : 'Broadcast failed.');
                                 return;
                               }
                               setBroadcastText('');
@@ -3524,7 +3524,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
                           onClick={async () => {
                             const r = await roomFetch(`/api/rooms/${sessionId}/breakouts/close`, { method: 'POST' });
                             if (r.ok) void loadRoomState();
-                            else showNotice(isFa ? 'بستن گروه‌ها ناموفق بود.' : 'Unable to close breakouts.');
+                            else showNotice(isFa ? 'گروه‌ها بسته نشدن.' : 'Unable to close breakouts.');
                           }}
                           className="w-full h-9 rounded-[9px] bg-rose-600 text-white font-semibold cursor-pointer"
                         >
@@ -3558,7 +3558,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
                                 body: JSON.stringify({ enabled: e.target.checked }),
                               });
                               if (r.ok) void loadRoomState();
-                              else showNotice(isFa ? 'تغییر وضعیت هوش مصنوعی ناموفق بود.' : 'Unable to update AI consent.');
+                              else showNotice(isFa ? 'وضعیت هوش مصنوعی عوض نشد.' : 'Unable to update AI consent.');
                             }}
                           />
                         </label>
@@ -3595,7 +3595,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
                           rows={2}
                           value={aiNotesOverride}
                           onChange={(e) => setAiNotesOverride(e.target.value)}
-                          placeholder={isFa ? 'یادداشت اضافه (اختیاری)...' : 'Optional notes...'}
+                          placeholder={isFa ? 'یه یادداشت اضافه (اگه خواستی)…' : 'Optional notes...'}
                           className="w-full p-2.5 rounded-[10px] vd-surface-input"
                         />
 
@@ -3607,10 +3607,10 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
                         >
                           {aiBusy
                             ? isFa
-                              ? 'در حال ساخت...'
+                              ? 'دارم می‌سازم…'
                               : 'Processing...'
                             : isFa
-                              ? 'ساخت خلاصه و نکات مهم'
+                              ? 'خلاصه و نکته‌های مهم رو بساز'
                               : 'Generate Summary & Report'}
                         </button>
 
@@ -3943,7 +3943,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
                     setE2eeSasCode(derived.sasCode);
                     showNotice(
                       isFa
-                        ? 'کلید رمزنگاری E2EE برای چت و جلسه فعال شد.'
+                        ? 'قفل رمزنگاری E2EE برای چت و جلسه روشن شد.'
                         : 'Session AES-256-GCM E2EE lock enabled.',
                     );
                     setSecurityModalOpen(false);
@@ -3962,7 +3962,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
                     type="password"
                     value={e2eePassphrase}
                     onChange={(e) => setE2eePassphrase(e.target.value)}
-                    placeholder={isFa ? 'مثلاً یک عبارت مشترک بین اعضا...' : 'Shared secret passphrase...'}
+                    placeholder={isFa ? 'مثلاً یه عبارت که بین همه‌تون مشترکه…' : 'Shared secret passphrase...'}
                     className="w-full h-10 px-3 rounded-[10px] vd-surface-input text-xs"
                   />
                 </label>
@@ -4016,11 +4016,11 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
               className="fv-glass max-w-md w-full rounded-[26px] p-6 space-y-4"
             >
               <h2 className="text-lg font-bold">
-                {isFa ? 'پایان جلسه برای همه؟' : 'End session for all participants?'}
+                {isFa ? 'جلسه برای همه تموم بشه؟' : 'End session for all participants?'}
               </h2>
               <p className="text-xs text-[var(--fv-muted)] leading-relaxed">
                 {isFa
-                  ? 'اتاق برای همه بسته می‌شود و لیست حضور ذخیره خواهد شد.'
+                  ? 'اتاق برای همه بسته می‌شه و لیست حضور ذخیره می‌شه.'
                   : 'This closes the room for everyone and finalizes attendance logs.'}
               </p>
               <div className="flex items-center justify-end gap-2">

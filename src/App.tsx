@@ -41,7 +41,7 @@ const RouteFallback: React.FC = () => {
     >
       <div className="flex items-center gap-3 text-sm">
         <span className="w-2.5 h-2.5 rounded-full bg-[var(--color-accent)] animate-pulse" aria-hidden="true" />
-        <span>{locale === 'fa' ? 'در حال بارگذاری...' : 'Loading...'}</span>
+        <span>{locale === 'fa' ? 'یه لحظه، داره باز می‌شه…' : 'Loading...'}</span>
       </div>
     </div>
   );
@@ -101,7 +101,7 @@ const AppRouter: React.FC = () => {
         >
           <div className="flex items-center gap-3 text-sm">
             <span className="w-2 h-2 rounded-full bg-[var(--color-accent)] animate-pulse" aria-hidden="true" />
-            <span>{isFa ? 'در حال آماده‌سازی داشبورد…' : 'Preparing your dashboard…'}</span>
+            <span>{isFa ? 'داریم داشبوردت رو آماده می‌کنیم…' : 'Preparing your dashboard…'}</span>
           </div>
         </div>
       );
@@ -117,19 +117,19 @@ const AppRouter: React.FC = () => {
               <h1 className="hl-headline mt-5">
                 {isGuest
                   ? isFa
-                    ? 'حساب مهمان به داشبورد راه ندارد'
+                    ? 'مهمان‌ها به داشبورد راه ندارن'
                     : 'A guest session cannot open the dashboard'
                   : isFa
-                    ? 'برای دیدن داشبورد وارد شوید'
+                    ? 'اول وارد شو، بعد بریم سراغ داشبورد'
                     : 'Sign in to open your dashboard'}
               </h1>
               <p className="hl-body mt-3">
                 {isGuest
                   ? isFa
-                    ? 'نشست مهمان موقت است و اجازه ساخت سازمان، صورت‌حساب و مدیریت اعضا را ندارد.'
+                    ? 'حساب مهمان موقتیه و نمی‌تونه سازمان بسازه، صورت‌حساب ببینه یا اعضا رو مدیریت کنه.'
                     : 'Guest sessions are temporary and cannot create workspaces, bill, or manage members.'
                   : isFa
-                    ? 'با حساب خود وارد شوید تا کلاس‌ها، اعضا و گزارش‌های آموزشگاه را ببینید.'
+                    ? 'با حساب خودت وارد شو تا کلاس‌ها، اعضا و گزارش‌های آموزشگاهت رو ببینی.'
                     : 'Sign in with your own account to reach your classes, members and reports.'}
               </p>
               <div className="mt-7 flex flex-wrap items-center gap-3">
@@ -138,11 +138,11 @@ const AppRouter: React.FC = () => {
                 </button>
                 {isGuest && (
                   <button type="button" onClick={() => void signOut()} className="hl-btn-quiet">
-                    {isFa ? 'خروج از مهمان' : 'Exit guest'}
+                    {isFa ? 'خروج از حالت مهمان' : 'Exit guest'}
                   </button>
                 )}
                 <button type="button" onClick={() => navigate('/')} className="hl-btn-quiet">
-                  {isFa ? 'صفحه اصلی' : 'Home'}
+                  {isFa ? 'برگرد خونه' : 'Home'}
                 </button>
               </div>
             </div>

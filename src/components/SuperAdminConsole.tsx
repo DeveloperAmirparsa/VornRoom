@@ -18,8 +18,6 @@ import {
   Megaphone,
   Menu,
   Moon,
-  PanelLeftClose,
-  PanelLeftOpen,
   Pencil,
   Plus,
   Radio,
@@ -516,8 +514,8 @@ export const SuperAdminConsole: React.FC = () => {
     <div className="min-h-[100dvh] bg-[var(--fv-canvas)] text-[var(--fv-ink)] flex flex-col lg:flex-row">
       {/* Desktop Palette Scroll Menu Sidebar (sticky viewport-height) */}
       <aside
-        className={`hidden lg:block shrink-0 p-3 transition-[width] duration-300 lg:sticky lg:top-0 lg:h-[100dvh] ${
-          sidebarCollapsed ? 'w-[92px]' : 'w-[296px]'
+        className={`hidden lg:block shrink-0 p-4 pe-0 transition-[width] duration-300 lg:sticky lg:top-0 lg:h-[100dvh] ${
+          sidebarCollapsed ? 'w-[100px]' : 'w-[316px]'
         }`}
       >
         <PaletteScrollMenu
@@ -532,13 +530,18 @@ export const SuperAdminConsole: React.FC = () => {
           layoutIdPrefix="saMenu"
           searchable
           collapsed={sidebarCollapsed}
+          edgeToggle={{
+            collapsed: sidebarCollapsed,
+            onToggle: () => setSidebarCollapsed((c) => !c),
+            label: isFa ? (sidebarCollapsed ? 'باز کردن منو' : 'جمع کردن منو') : sidebarCollapsed ? 'Expand menu' : 'Collapse menu',
+          }}
           mobilePrimaryIds={['overview', 'users', 'plans', 'roles']}
           headerSlot={
             <div className="flex items-center justify-between gap-2">
               <button
                 type="button"
                 onClick={() => navigate('/')}
-                className="flex items-center gap-2.5 cursor-pointer min-w-0"
+                className={`flex items-center gap-2.5 cursor-pointer min-w-0 ${sidebarCollapsed ? 'mx-auto' : ''}`}
               >
                 <VornLogoIcon size="sm" />
                 {!sidebarCollapsed && (
@@ -551,14 +554,6 @@ export const SuperAdminConsole: React.FC = () => {
                     </div>
                   </div>
                 )}
-              </button>
-              <button
-                type="button"
-                onClick={() => setSidebarCollapsed((c) => !c)}
-                aria-label={isFa ? 'جمع‌کردن منو' : 'Collapse sidebar'}
-                className="h-8 w-8 rounded-[10px] fv-solid-panel inline-flex items-center justify-center shrink-0 cursor-pointer hover:border-[var(--fv-accent)]"
-              >
-                {sidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
               </button>
             </div>
           }
@@ -605,7 +600,7 @@ export const SuperAdminConsole: React.FC = () => {
         >
           <aside
             onClick={(e) => e.stopPropagation()}
-            className="w-80 max-w-[86vw] h-full fv-glass border-e border-[var(--fv-border)] flex flex-col p-3"
+            className="vd-island w-80 max-w-[86vw] m-3 h-[calc(100%-1.5rem)] flex flex-col p-3.5"
           >
             <div className="flex items-center justify-between gap-2 pb-3 border-b border-[var(--fv-border)]">
               <div className="flex items-center gap-2.5">
@@ -697,7 +692,7 @@ export const SuperAdminConsole: React.FC = () => {
       {/* Main Content */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Top Utility Header */}
-        <header className="sticky top-0 z-30 h-16 px-4 sm:px-6 border-b border-[var(--fv-border)] fv-glass flex items-center justify-between gap-3 pt-safe">
+        <header className="vd-float-bar sticky top-[max(1rem,env(safe-area-inset-top))] z-30 mx-4 sm:mx-6 mt-[max(1rem,env(safe-area-inset-top))] h-16 px-3 sm:px-5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 flex-1 max-w-md min-w-0">
             <button
               type="button"

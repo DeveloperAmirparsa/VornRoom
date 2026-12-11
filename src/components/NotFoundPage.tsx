@@ -21,7 +21,7 @@ export const NotFoundPage: React.FC<NotFoundPageProps> = ({ onOpenAuth }) => {
   return (
     <section className="hl-page py-14 sm:py-20">
       <div className="max-w-[44rem]">
-        <p className="hl-meta">{isFa ? 'خطای ۴۰۴ · صفحه پیدا نشد' : 'Error 404 · page not found'}</p>
+        <p className="hl-meta">{isFa ? 'ای وای، ۴۰۴ · این صفحه رو پیدا نکردم' : 'Error 404 · page not found'}</p>
         <hr className="hl-rule-strong mt-3" />
 
         <div className="flex flex-col sm:flex-row sm:items-end gap-4 sm:gap-8 mt-6">
@@ -33,11 +33,11 @@ export const NotFoundPage: React.FC<NotFoundPageProps> = ({ onOpenAuth }) => {
           </div>
           <div className="min-w-0">
             <h1 className="hl-headline">
-              {isFa ? 'این صفحه یا این اتاق وجود ندارد' : 'This page or room does not exist'}
+              {isFa ? 'این صفحه یا اتاق، دیگه اینجا نیست' : 'This page or room does not exist'}
             </h1>
             <p className="hl-body mt-2">
               {isFa
-                ? 'نشانی ممکن است تغییر کرده باشد، جلسه تمام شده باشد یا لینک اشتباه باشد.'
+                ? 'شاید آدرس عوض شده، شاید جلسه تموم شده، یا یه حرف از لینک افتاده. یه بار دیگه لینک رو چک کن یا برگرد خونه.'
                 : 'The address may have moved, the session may have ended, or the link may be wrong.'}
             </p>
           </div>
@@ -45,7 +45,7 @@ export const NotFoundPage: React.FC<NotFoundPageProps> = ({ onOpenAuth }) => {
 
         <div className="mt-7 flex items-start gap-2.5 border border-[var(--color-rule)] rounded-[var(--radius-plate)] px-3 py-2.5">
           <Compass className="w-4 h-4 shrink-0 mt-0.5 text-[var(--color-muted)]" aria-hidden="true" />
-          <span className="sr-only">{isFa ? 'نشانی درخواستی' : 'Requested address'}</span>
+          <span className="sr-only">{isFa ? 'آدرسی که زدی' : 'Requested address'}</span>
           <span dir="ltr" className="hl-num text-xs text-[var(--color-muted)] break-all">
             {requestedPath}
           </span>
@@ -54,7 +54,7 @@ export const NotFoundPage: React.FC<NotFoundPageProps> = ({ onOpenAuth }) => {
         <div className="mt-8 flex flex-wrap items-center gap-3 border-t border-[var(--color-rule)] pt-6">
           <button type="button" onClick={() => navigate('/')} className="hl-btn">
             <Home className="w-4 h-4" aria-hidden="true" />
-            <span>{isFa ? 'صفحه اصلی' : 'Home'}</span>
+            <span>{isFa ? 'برگرد خونه' : 'Home'}</span>
           </button>
           <button
             type="button"
@@ -77,7 +77,7 @@ export const NotFoundPage: React.FC<NotFoundPageProps> = ({ onOpenAuth }) => {
             className="inline-flex items-center gap-1.5 min-h-11 px-2 text-[0.8125rem] font-medium text-[var(--color-muted)] whitespace-nowrap cursor-pointer hover:text-[var(--color-ink)]"
           >
             <BackArrow className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>{isFa ? 'صفحه قبل' : 'Go back'}</span>
+            <span>{isFa ? 'یه قدم عقب‌تر' : 'Go back'}</span>
           </button>
         </div>
       </div>

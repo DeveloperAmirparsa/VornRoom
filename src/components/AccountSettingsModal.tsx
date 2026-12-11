@@ -102,7 +102,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({ open
       const data = await resp.json();
       if (!resp.ok) throw new Error(data.error || 'Update failed');
       await refreshMe();
-      setMsg(isFa ? 'تغییرات پروفایل ذخیره شد.' : 'Profile updated.');
+      setMsg(isFa ? 'پروفایلت ذخیره شد.' : 'Profile updated.');
     } catch (e: unknown) {
       setErr(e instanceof Error ? e.message : 'Failed');
     } finally {
@@ -123,7 +123,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({ open
       if (!resp.ok) throw new Error(data.error || 'Username update failed');
       await refreshMe();
       setUsernameCurrentPw('');
-      setMsg(isFa ? 'نام کاربری با موفقیت تغییر یافت.' : 'Username updated.');
+      setMsg(isFa ? 'نام کاربری‌ت عوض شد.' : 'Username updated.');
     } catch (e: unknown) {
       setErr(e instanceof Error ? e.message : 'Failed');
     } finally {
@@ -135,7 +135,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({ open
     e.preventDefault();
     clearAlerts();
     if (newPassword !== confirmPassword) {
-      setErr(isFa ? 'رمز عبور جدید و تکرار آن یکسان نیستند.' : 'Passwords do not match.');
+      setErr(isFa ? 'رمز جدید و تکرارش با هم نمی‌خونن.' : 'Passwords do not match.');
       return;
     }
     setBusy(true);
@@ -150,7 +150,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({ open
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
-      setMsg(isFa ? 'رمز عبور تغییر یافت.' : 'Password changed.');
+      setMsg(isFa ? 'رمزت عوض شد.' : 'Password changed.');
     } catch (e: unknown) {
       setErr(e instanceof Error ? e.message : 'Failed');
     } finally {
@@ -183,7 +183,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({ open
       setMfaOtpUri('');
       setMfaCode('');
       await refreshMe();
-      setMsg(isFa ? 'تایید دو مرحله‌ای فعال شد.' : 'MFA enabled.');
+      setMsg(isFa ? 'تأیید دومرحله‌ای روشن شد. امنیتت بیشتر شد!' : 'MFA enabled.');
     } else {
       setErr(data.error || 'Verification failed');
     }
@@ -200,7 +200,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({ open
     if (resp.ok) {
       setMfaDisablePw('');
       await refreshMe();
-      setMsg(isFa ? 'تایید دو مرحله‌ای غیرفعال شد.' : 'MFA disabled.');
+      setMsg(isFa ? 'تأیید دومرحله‌ای خاموش شد.' : 'MFA disabled.');
     } else {
       setErr(data.error || 'Disable failed');
     }
@@ -261,7 +261,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({ open
             {(profile.displayName || profile.username || 'V').slice(0, 1).toUpperCase()}
           </div>
           <div>
-            <h2 className="text-lg font-bold">{isFa ? 'تنظیمات حساب کاربری' : 'Account Settings'}</h2>
+            <h2 className="text-lg font-bold">{isFa ? 'تنظیمات حساب' : 'Account Settings'}</h2>
             <div className="text-xs text-[var(--fv-muted)] font-mono-tabular">
               @{profile.username || profile.uid} · {profile.platformRole}
             </div>
@@ -270,9 +270,9 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({ open
 
         {isGuest ? (
           <div className="p-4 rounded-[16px] fv-glass-blue text-sm space-y-3">
-            <p>{isFa ? 'شما با نشست مهمان موقت وارد شده‌اید. برای مدیریت پروفایل و رمز عبور یک حساب دائمی بسازید.' : 'You are browsing with a temporary guest session.'}</p>
+            <p>{isFa ? 'الان مهمانی و حسابت موقتیه. برای مدیریت پروفایل و رمز، یه حساب دائمی بساز.' : 'You are browsing with a temporary guest session.'}</p>
             <button type="button" onClick={() => { onClose(); void signOut(); }} className="h-10 px-4 rounded-[12px] vd-btn-primary text-xs font-semibold cursor-pointer">
-              {isFa ? 'خروج از نشست مهمان' : 'Exit Guest Session'}
+              {isFa ? 'خروج از حالت مهمان' : 'Exit Guest Session'}
             </button>
           </div>
         ) : (
@@ -309,7 +309,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({ open
             {profile.mustChangePassword && (
               <div className="p-3 rounded-[12px] bg-amber-500/15 border border-amber-400/40 text-xs text-amber-800 dark:text-amber-200">
                 {isFa
-                  ? 'مدیر پلتفرم تغییر رمز عبور را برای حساب شما الزامی کرده است. لطفاً در بخش امنیت رمز جدید تعیین کنید.'
+                  ? 'مدیر پلتفرم خواسته رمزت رو عوض کنی. از بخش «امنیت و رمز» یه رمز تازه بذار.'
                   : 'An administrator requires you to change your password in the Security tab.'}
               </div>
             )}
@@ -321,7 +321,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({ open
               <form onSubmit={handleSaveProfile} className="space-y-3">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="space-y-1">
-                    <label className="text-xs font-medium">{isFa ? 'نام نمایشی' : 'Display Name'}</label>
+                    <label className="text-xs font-medium">{isFa ? 'اسمی که بقیه می‌بینن' : 'Display Name'}</label>
                     <input
                       required
                       value={displayName}
@@ -330,7 +330,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({ open
                     />
                   </div>
                   <div className="space-y-1">
-                    <label className="text-xs font-medium">{isFa ? 'ایمیل (اختیاری)' : 'Email (optional)'}</label>
+                    <label className="text-xs font-medium">{isFa ? 'ایمیل (اگه خواستی)' : 'Email (optional)'}</label>
                     <input
                       type="email"
                       dir="ltr"
@@ -348,7 +348,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({ open
                     <input value={lastName} onChange={(e) => setLastName(e.target.value)} className="w-full h-10 px-3 rounded-[11px] vd-surface-input text-sm" />
                   </div>
                   <div className="space-y-1">
-                    <label className="text-xs font-medium">{isFa ? 'شماره تماس (اختیاری)' : 'Phone'}</label>
+                    <label className="text-xs font-medium">{isFa ? 'شماره تماس (اگه خواستی)' : 'Phone'}</label>
                     <input dir="ltr" value={phone} onChange={(e) => setPhone(e.target.value)} className="w-full h-10 px-3 rounded-[11px] vd-surface-input text-sm" />
                   </div>
                   <div className="space-y-1">
@@ -368,7 +368,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({ open
                   <div className="space-y-1">
                     <label className="text-xs font-medium">{isFa ? 'ظاهر' : 'Theme'}</label>
                     <select value={theme} onChange={(e) => setTheme(e.target.value as 'light' | 'dark' | 'system')} className="w-full h-10 px-3 rounded-[11px] vd-surface-input text-xs">
-                      <option value="system">{isFa ? 'هماهنگ با سیستم' : 'System'}</option>
+                      <option value="system">{isFa ? 'مثل دستگاهم' : 'System'}</option>
                       <option value="light">{isFa ? 'روشن' : 'Light'}</option>
                       <option value="dark">{isFa ? 'تاریک' : 'Dark'}</option>
                     </select>
@@ -376,7 +376,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({ open
                 </div>
 
                 <button type="submit" disabled={busy} className="h-10 px-5 rounded-[12px] vd-btn-primary text-xs font-semibold cursor-pointer">
-                  {isFa ? 'ذخیره اطلاعات پروفایل' : 'Save Profile'}
+                  {isFa ? 'ذخیره‌ی پروفایل' : 'Save Profile'}
                 </button>
               </form>
             )}
@@ -405,7 +405,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({ open
                     <input required type="password" dir="ltr" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} placeholder={isFa ? 'تکرار رمز جدید' : 'Confirm password'} className="h-10 px-3 rounded-[10px] vd-surface-input text-xs" />
                   </div>
                   <button type="submit" disabled={busy} className="h-9 px-4 rounded-[10px] vd-btn-primary text-xs font-semibold cursor-pointer">
-                    {isFa ? 'ذخیره رمز جدید' : 'Update Password'}
+                    {isFa ? 'رمز جدید رو ذخیره کن' : 'Update Password'}
                   </button>
                 </form>
 
@@ -481,7 +481,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({ open
                   ))}
                   {sessions.length === 0 && (
                     <div className="text-xs text-[var(--fv-muted)] py-4 text-center">
-                      {isFa ? 'نشست فعالی ثبت نشده است.' : 'No active sessions found.'}
+                      {isFa ? 'هیچ نشست فعالی نیست.' : 'No active sessions found.'}
                     </div>
                   )}
                 </div>
@@ -492,7 +492,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({ open
               <div className="space-y-4 p-4 rounded-[16px] border border-rose-400/35 bg-rose-500/8">
                 <div className="text-xs text-[var(--fv-muted)]">
                   {isFa
-                    ? 'برای غیرفعال‌سازی موقت یا حذف دائمی حساب کاربری، رمز عبور فعلی خود را وارد کنید.'
+                    ? 'برای غیرفعال کردن موقت یا حذف دائمی حساب، رمز فعلیت رو وارد کن.'
                     : 'Enter your current password to deactivate or permanently delete your account.'}
                 </div>
                 <input

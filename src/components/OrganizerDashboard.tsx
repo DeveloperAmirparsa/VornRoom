@@ -17,8 +17,6 @@ import {
   Menu,
   Monitor,
   Moon,
-  PanelLeftClose,
-  PanelLeftOpen,
   Pencil,
   Plus,
   Search,
@@ -61,6 +59,15 @@ type DashTab =
   | 'billing'
   | 'developers'
   | 'admin';
+
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export const OrganizerDashboard: React.FC = () => {
   const {
@@ -175,7 +182,24 @@ export const OrganizerDashboard: React.FC = () => {
   const [importPreview, setImportPreview] = useState<any[] | null>(null);
 
   // Custom & Editable Role form
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsedState] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('fv_sidebar_collapsed') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const setSidebarCollapsed = useCallback((next: boolean | ((v: boolean) => boolean)) => {
+    setSidebarCollapsedState((prev) => {
+      const value = typeof next === 'function' ? next(prev) : next;
+      try {
+        localStorage.setItem('fv_sidebar_collapsed', value ? '1' : '0');
+      } catch {
+        /* storage may be blocked; the preference just won't persist */
+      }
+      return value;
+    });
+  }, []);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [editingRoleId, setEditingRoleId] = useState<string | null>(null);
   const [editingRoleKey, setEditingRoleKey] = useState<string | null>(null);
@@ -209,18 +233,33 @@ export const OrganizerDashboard: React.FC = () => {
   const markChecklist = (key: string) => {
     const next = { ...checklist, [key]: true };
     setChecklist(next);
-    localStorage.setItem('fv_checklist', JSON.stringify(next));
+    try {
+      localStorage.setItem('fv_checklist', JSON.stringify(next));
+    } catch {
+      /* optional convenience */
+    }
   };
 
   const hasCap = (cap: string) => Boolean(activeOrg?.capabilities.includes(cap as any));
 
+  // Refs keep the loader's identity stable: a locale switch or picking a default role must not
+  // trigger a second network round-trip, and a slow old response must not overwrite a newer one.
+  const isFaRef = useRef(isFa);
+  isFaRef.current = isFa;
+  const memberRoleIdRef = useRef(memberRoleId);
+  memberRoleIdRef.current = memberRoleId;
+  const loadSeqRef = useRef(0);
+
   const loadTabData = useCallback(async () => {
     if (!activeOrg) return;
+    const seq = ++loadSeqRef.current;
+    const isStale = () => seq !== loadSeqRef.current;
     setErrorMsg(null);
     try {
       if (tab === 'sessions') {
         const r = await authFetch(`/api/orgs/${activeOrg.id}/sessions`);
         const d = await r.json();
+        if (isStale()) return;
         setSessions(d.sessions || []);
       } else if (tab === 'members') {
         const [mRes, rRes] = await Promise.all([
@@ -229,19 +268,23 @@ export const OrganizerDashboard: React.FC = () => {
         ]);
         const mData = await mRes.json();
         const rData = await rRes.json();
+        if (isStale()) return;
+        if (isStale()) return;
         setMembers(mData.members || []);
         setRoles(rData.roles || []);
-        if (!memberRoleId && rData.roles?.length) {
+        if (!memberRoleIdRef.current && rData.roles?.length) {
           const def = rData.roles.find((x: any) => x.key === 'instructor') || rData.roles[0];
           setMemberRoleId(def.id);
         }
       } else if (tab === 'roles') {
         const rRes = await authFetch(`/api/orgs/${activeOrg.id}/roles`);
         const rData = await rRes.json();
+        if (isStale()) return;
         setRoles(rData.roles || []);
       } else if (tab === 'attendance') {
         const r = await authFetch(`/api/orgs/${activeOrg.id}/attendance/overview`);
         const d = await r.json();
+        if (isStale()) return;
         setAttendanceOverview(d.sessions || []);
       } else if (tab === 'recordings') {
         const [recRes, aiRes] = await Promise.all([
@@ -254,15 +297,20 @@ export const OrganizerDashboard: React.FC = () => {
         ]);
         if (recRes && recRes.ok) {
           const rd = await recRes.json();
+          if (isStale()) return;
+          if (isStale()) return;
           setRecordings(rd.recordings || []);
         }
         if (aiRes && aiRes.ok) {
           const ad = await aiRes.json();
+          if (isStale()) return;
+          if (isStale()) return;
           setAiArtifacts(ad.artifacts || []);
         }
       } else if (tab === 'billing') {
         const r = await authFetch(`/api/orgs/${activeOrg.id}/billing`);
         const d = await r.json();
+        if (isStale()) return;
         setBillingData({
           currentPlan: d.currentPlan || null,
           plans: d.plans || [],
@@ -277,6 +325,7 @@ export const OrganizerDashboard: React.FC = () => {
         ]);
         if (kRes && kRes.ok) {
           const kd = await kRes.json();
+          if (isStale()) return;
           setApiData({
             apiKeys: kd.apiKeys || [],
             webhooks: kd.webhooks || [],
@@ -285,6 +334,7 @@ export const OrganizerDashboard: React.FC = () => {
         }
         if (aRes.ok) {
           const ad = await aRes.json();
+          if (isStale()) return;
           setAuditEvents(ad.events || []);
         }
       } else if (tab === 'admin' && profile?.isSuperAdmin) {
@@ -292,10 +342,11 @@ export const OrganizerDashboard: React.FC = () => {
         if (r.ok) setAdminData(await r.json());
       }
     } catch (err) {
+      if (isStale()) return;
       console.error('Load tab data error:', err);
-      setErrorMsg(isFa ? 'اطلاعات این بخش بارگذاری نشد.' : 'Unable to load section data.');
+      setErrorMsg(isFaRef.current ? 'این بخش بالا نیومد. اینترنتت رو چک کن و دوباره امتحان کن.' : 'Unable to load section data.');
     }
-  }, [activeOrg, tab, memberRoleId, profile?.isSuperAdmin, isFa]);
+  }, [activeOrg, tab, profile?.isSuperAdmin]);
 
   useEffect(() => {
     void loadTabData();
@@ -380,17 +431,27 @@ export const OrganizerDashboard: React.FC = () => {
 
   const handleCopyRoomLink = (sessionId: string) => {
     const url = `${window.location.origin}/room/${sessionId}`;
-    navigator.clipboard.writeText(url).catch(() => {});
     markChecklist('copyLink');
-    setNotice(isFa ? 'لینک دعوت کپی شد.' : 'Room join link copied.');
-    setTimeout(() => setNotice(null), 3000);
+    copyText(url).then((ok) => {
+      setNotice(
+        ok
+          ? isFa ? 'لینک دعوت کپی شد. بفرستش برای بچه‌ها!' : 'Room join link copied.'
+          : isFa ? `کپی خودکار نشد؛ خودت بردارش: ${url}` : `Could not copy automatically: ${url}`,
+      );
+      window.setTimeout(() => setNotice(null), 3500);
+    });
   };
 
   const handleCopyPublicRegLink = (sessionId: string) => {
     const url = `${window.location.origin}/webinars?event=${sessionId}`;
-    navigator.clipboard.writeText(url).catch(() => {});
-    setNotice(isFa ? 'لینک صفحه ثبت‌نام و فروش بلیط کپی شد.' : 'Public webinar registration link copied.');
-    setTimeout(() => setNotice(null), 3000);
+    copyText(url).then((ok) => {
+      setNotice(
+        ok
+          ? isFa ? 'لینک ثبت‌نام و فروش بلیط کپی شد.' : 'Public webinar registration link copied.'
+          : isFa ? `کپی خودکار نشد؛ خودت بردارش: ${url}` : `Could not copy automatically: ${url}`,
+      );
+      window.setTimeout(() => setNotice(null), 3500);
+    });
   };
 
   const openTicketing = async (sessionId: string) => {
@@ -671,15 +732,15 @@ export const OrganizerDashboard: React.FC = () => {
         }),
       });
       const d = await resp.json();
-      if (!resp.ok) throw new Error(d.error || (isFa ? 'ذخیره نقش ناموفق بود.' : 'Failed to save role'));
+      if (!resp.ok) throw new Error(d.error || (isFa ? 'نقش ذخیره نشد. دوباره امتحان کن.' : 'Failed to save role'));
       const wasEdit = Boolean(editingRoleId);
       resetRoleForm();
       await loadTabData();
       await refreshMe();
       setNotice(
         wasEdit
-          ? isFa ? 'نقش و دسترسی‌ها به‌روزرسانی شد.' : 'Role capabilities updated.'
-          : isFa ? 'نقش جدید با موفقیت ساخته شد.' : 'Custom role created.',
+          ? isFa ? 'نقش و دسترسی‌ها به‌روز شد.' : 'Role capabilities updated.'
+          : isFa ? 'نقش جدید ساخته شد!' : 'Custom role created.',
       );
       setTimeout(() => setNotice(null), 3500);
     } catch (err: unknown) {
@@ -700,7 +761,7 @@ export const OrganizerDashboard: React.FC = () => {
       const d = await resp.json();
       if (!resp.ok) throw new Error(d.error || 'Failed to update member role');
       await loadTabData();
-      setNotice(isFa ? 'نقش عضو تغییر یافت.' : 'Member role updated.');
+      setNotice(isFa ? 'نقش این عضو عوض شد.' : 'Member role updated.');
       setTimeout(() => setNotice(null), 3000);
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to update member role');
@@ -754,7 +815,7 @@ export const OrganizerDashboard: React.FC = () => {
     });
     if (resp.ok) {
       await refreshMe();
-      setNotice(isFa ? 'لوگو تغییر کرد.' : 'Organization logo updated.');
+      setNotice(isFa ? 'لوگوی جدید نشست سر جاش.' : 'Organization logo updated.');
       setTimeout(() => setNotice(null), 3000);
     }
   };
@@ -769,7 +830,7 @@ export const OrganizerDashboard: React.FC = () => {
       await loadTabData();
       setNotice(
         isFa
-          ? 'فاکتور تستی ساخته شد. برای تست پرداخت دکمه تایید را بزنید.'
+          ? 'فاکتور آزمایشی ساخته شد. برای تست پرداخت، دکمه‌ی تأیید رو بزن.'
           : 'Pending sandbox attempt created. Click Verify Callback to simulate settlement.',
       );
     }
@@ -835,9 +896,9 @@ export const OrganizerDashboard: React.FC = () => {
   const dashGroups: ScrollMenuGroup[] = useMemo(
     () => [
       { id: 'live', label: isFa ? 'کلاس و آموزش' : 'Live Learning' },
-      { id: 'team', label: isFa ? 'تیم و دسترسی' : 'Team & RBAC' },
-      { id: 'insights', label: isFa ? 'گزارش و آرشیو' : 'Analytics & Media' },
-      { id: 'ops', label: isFa ? 'تنظیمات و مالی' : 'Billing & API' },
+      { id: 'team', label: isFa ? 'تیم و دسترسی‌ها' : 'Team & RBAC' },
+      { id: 'insights', label: isFa ? 'گزارش و بایگانی' : 'Analytics & Media' },
+      { id: 'ops', label: isFa ? 'مالی و ابزارها' : 'Billing & API' },
     ],
     [isFa],
   );
@@ -847,7 +908,7 @@ export const OrganizerDashboard: React.FC = () => {
       {
         id: 'sessions',
         label: isFa ? 'جلسه‌ها و وبینارها' : 'Sessions & Webinars',
-        subtitle: isFa ? 'ساخت اتاق، بلیط‌فروشی' : 'Rooms & ticketing',
+        subtitle: isFa ? 'اتاق بساز، بلیط بفروش' : 'Rooms & ticketing',
         icon: Video,
         groupId: 'live',
         badge: sessions.length > 0 ? sessions.length : undefined,
@@ -857,7 +918,7 @@ export const OrganizerDashboard: React.FC = () => {
       {
         id: 'members',
         label: isFa ? 'اعضا و فراگیران' : 'Members & Roster',
-        subtitle: isFa ? 'دعوت، ایمپورت اکسل' : 'Invites & CSV import',
+        subtitle: isFa ? 'دعوت کن، از اکسل بیار' : 'Invites & CSV import',
         icon: Users,
         groupId: 'team',
         badge: members.length > 0 ? members.length : undefined,
@@ -867,7 +928,7 @@ export const OrganizerDashboard: React.FC = () => {
       {
         id: 'roles',
         label: isFa ? 'نقش‌ها و دسترسی‌ها' : 'Roles & Permissions',
-        subtitle: isFa ? 'ساخت و ویرایش سطح دسترسی' : 'Custom RBAC matrix',
+        subtitle: isFa ? 'مشخص کن کی چی‌کاره‌ست' : 'Custom RBAC matrix',
         icon: Shield,
         groupId: 'team',
         badge: roles.length > 0 ? roles.length : undefined,
@@ -877,7 +938,7 @@ export const OrganizerDashboard: React.FC = () => {
       {
         id: 'attendance',
         label: isFa ? 'حضور و غیاب' : 'Attendance Logs',
-        subtitle: isFa ? 'گزارش زمان و خروجی اکسل' : 'Presence & XLSX export',
+        subtitle: isFa ? 'کی اومد، کی رفت' : 'Presence & XLSX export',
         icon: BarChart3,
         groupId: 'insights',
         accent: 'emerald',
@@ -886,7 +947,7 @@ export const OrganizerDashboard: React.FC = () => {
       {
         id: 'recordings',
         label: isFa ? 'ضبط و هوش مصنوعی' : 'Recordings & AI',
-        subtitle: isFa ? 'ویدیوی جلسات و خلاصه' : 'MP4 & transcripts',
+        subtitle: isFa ? 'فیلم جلسه‌ها و خلاصه‌شون' : 'MP4 & transcripts',
         icon: Sparkles,
         groupId: 'insights',
         accent: 'peach',
@@ -895,7 +956,7 @@ export const OrganizerDashboard: React.FC = () => {
       {
         id: 'billing',
         label: isFa ? 'اشتراک و مالی' : 'Billing (Toman)',
-        subtitle: isFa ? 'پلن فعلی و فاکتورها' : 'Plans & settlement',
+        subtitle: isFa ? 'پلنت و فاکتورهات' : 'Plans & settlement',
         icon: CreditCard,
         groupId: 'ops',
         accent: 'amber',
@@ -904,7 +965,7 @@ export const OrganizerDashboard: React.FC = () => {
       {
         id: 'developers',
         label: isFa ? 'API و گزارش ممیزی' : 'API & Audit Log',
-        subtitle: isFa ? 'کلیدها و وب‌هوک‌ها' : 'Keys, webhooks & audit',
+        subtitle: isFa ? 'کلید، وب‌هوک و گزارش' : 'Keys, webhooks & audit',
         icon: KeyRound,
         groupId: 'ops',
         accent: 'rose',
@@ -912,8 +973,8 @@ export const OrganizerDashboard: React.FC = () => {
       },
       {
         id: 'admin',
-        label: isFa ? 'مدیریت کل سازمان‌ها' : 'Tenant Controls',
-        subtitle: isFa ? 'ابزار مدیر پلتفرم' : 'Platform oversight',
+        label: isFa ? 'همه‌ی سازمان‌ها' : 'Tenant Controls',
+        subtitle: isFa ? 'مخصوص مدیر پلتفرم' : 'Platform oversight',
         icon: Activity,
         groupId: 'ops',
         accent: 'plum',
@@ -947,8 +1008,8 @@ export const OrganizerDashboard: React.FC = () => {
 
       {/* Desktop Custom Palette Scroll Sidebar */}
       <aside
-        className={`relative z-20 hidden lg:flex shrink-0 flex-col sticky top-0 h-[100dvh] p-3 transition-[width] duration-300 ${
-          sidebarCollapsed ? 'w-[92px]' : 'w-[296px]'
+        className={`relative z-20 hidden lg:flex shrink-0 flex-col sticky top-0 h-[100dvh] p-4 pe-0 transition-[width] duration-300 ${
+          sidebarCollapsed ? 'w-[100px]' : 'w-[316px]'
         }`}
       >
         <PaletteScrollMenu
@@ -960,34 +1021,30 @@ export const OrganizerDashboard: React.FC = () => {
           layoutIdPrefix="dashScrollDesktop"
           collapsed={sidebarCollapsed}
           searchable={!sidebarCollapsed}
+          edgeToggle={{
+            collapsed: sidebarCollapsed,
+            onToggle: () => setSidebarCollapsed((v) => !v),
+            label: isFa ? (sidebarCollapsed ? 'باز کردن منو' : 'جمع کردن منو') : sidebarCollapsed ? 'Expand menu' : 'Collapse menu',
+          }}
           headerSlot={
             <div className="space-y-3">
-              <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => navigate('/')}
+                dir="ltr"
+                aria-label={t.brand}
+                className={`flex items-center gap-2.5 cursor-pointer group min-w-0 ${sidebarCollapsed ? 'mx-auto' : ''}`}
+              >
+                <VornLogoIcon size="sm" />
                 {!sidebarCollapsed && (
-                  <button
-                    type="button"
-                    onClick={() => navigate('/')}
-                    dir="ltr"
-                    className="flex items-center gap-2 cursor-pointer group min-w-0"
-                  >
-                    <VornLogoIcon size="sm" />
-                    <span className="font-vorn-wordmark text-[26px] leading-none group-hover:opacity-85 transition-opacity truncate">
-                      {t.brand}
-                    </span>
-                  </button>
+                  <span className="font-vorn-wordmark text-[28px] leading-none group-hover:opacity-85 transition-opacity truncate">
+                    {t.brand}
+                  </span>
                 )}
-                <button
-                  type="button"
-                  onClick={() => setSidebarCollapsed((v) => !v)}
-                  aria-label="Toggle sidebar"
-                  className="h-9 w-9 rounded-[11px] fv-solid-panel inline-flex items-center justify-center cursor-pointer shrink-0 mx-auto"
-                >
-                  {sidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
-                </button>
-              </div>
+              </button>
 
               {!sidebarCollapsed && (
-                <div className="p-3 rounded-[16px] fv-glass-blue space-y-2">
+                <div className="p-3 rounded-[20px] fv-glass-blue space-y-2">
                   <div className="flex items-center gap-2.5">
                     {activeOrg.logoUrl ? (
                       <img
@@ -1021,7 +1078,7 @@ export const OrganizerDashboard: React.FC = () => {
                   <div className="flex items-center justify-between text-[11px] pt-1.5 border-t border-[var(--fv-border)]">
                     {hasCap(CAPABILITIES.ORG_SETTINGS) && (
                       <label className="text-[#502D55] dark:text-[#F6DBC0] font-medium hover:underline cursor-pointer">
-                        {isFa ? 'تغییر لوگو' : 'Upload logo'}
+                        {isFa ? 'لوگو رو عوض کن' : 'Upload logo'}
                         <input type="file" accept="image/*" onChange={handleLogoUpload} className="hidden" />
                       </label>
                     )}
@@ -1030,7 +1087,7 @@ export const OrganizerDashboard: React.FC = () => {
                       onClick={() => setNewOrgModal(true)}
                       className="text-[#935073] dark:text-[#F6DBC0] font-medium hover:underline cursor-pointer"
                     >
-                      {isFa ? '+ فضای جدید' : '+ New org'}
+                      {isFa ? '+ فضای تازه' : '+ New org'}
                     </button>
                   </div>
                 </div>
@@ -1097,7 +1154,7 @@ export const OrganizerDashboard: React.FC = () => {
         >
           <aside
             onClick={(e) => e.stopPropagation()}
-            className="w-80 max-w-[86vw] h-full fv-glass border-e border-[var(--fv-border)] flex flex-col p-3"
+            className="vd-island w-80 max-w-[86vw] m-3 h-[calc(100%-1.5rem)] flex flex-col p-3.5"
           >
             <div className="flex items-center justify-between gap-2 pb-3 border-b border-[var(--fv-border)]">
               <div className="flex items-center gap-2.5">
@@ -1164,7 +1221,7 @@ export const OrganizerDashboard: React.FC = () => {
                   onClick={() => setNewOrgModal(true)}
                   className="h-9 px-3 rounded-[10px] fv-solid-panel text-xs font-medium cursor-pointer"
                 >
-                  {isFa ? '+ فضای جدید' : '+ New Org'}
+                  {isFa ? '+ فضای تازه' : '+ New Org'}
                 </button>
               </div>
               <button
@@ -1183,7 +1240,7 @@ export const OrganizerDashboard: React.FC = () => {
       {/* Main Content */}
       <div className="relative z-10 flex-1 min-w-0 flex flex-col">
         {/* Top Workspace Header */}
-        <header className="min-h-16 px-4 sm:px-8 border-b border-[var(--fv-border)] fv-glass sticky top-0 z-20 flex items-center justify-between gap-3 pt-safe">
+        <header className="vd-float-bar sticky top-[max(1rem,env(safe-area-inset-top))] z-20 mx-4 sm:mx-6 lg:mx-8 mt-[max(1rem,env(safe-area-inset-top))] min-h-16 px-3 sm:px-5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
@@ -1216,7 +1273,7 @@ export const OrganizerDashboard: React.FC = () => {
                 className="h-10 px-3 rounded-[12px] fv-solid-panel text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer hover:border-[var(--fv-accent)]"
               >
                 <Shield className="w-3.5 h-3.5 text-[#935073]" />
-                <span className="hidden sm:inline">{isFa ? 'مرکز کنترل کل' : 'Super Admin'}</span>
+                <span className="hidden sm:inline">{isFa ? 'پنل مدیر کل' : 'Super Admin'}</span>
               </button>
             )}
             <button
@@ -1288,7 +1345,7 @@ export const OrganizerDashboard: React.FC = () => {
             >
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-bold">
-                  {isFa ? 'شروع سریع' : 'Quick-Start Checklist'}
+                  {isFa ? 'با چهار قدم راه بیفت' : 'Quick-Start Checklist'}
                 </h2>
                 <span className="text-xs font-mono-tabular text-[#935073] dark:text-[#F6DBC0] font-semibold">
                   {formatNumber(checklistDoneCount, locale)} / {formatNumber(4, locale)}
@@ -1296,10 +1353,10 @@ export const OrganizerDashboard: React.FC = () => {
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
                 {[
-                  { key: 'firstRoom', labelFa: '۱. ساخت اولین اتاق', labelEn: '1. Create first room', action: () => setShowCreateSession(true) },
-                  { key: 'copyLink', labelFa: '۲. کپی لینک دعوت', labelEn: '2. Copy invite link', action: () => sessions[0] && handleCopyRoomLink(sessions[0].id) },
-                  { key: 'deviceCheck', labelFa: '۳. تست صدا و تصویر', labelEn: '3. Test camera & mic', action: () => { markChecklist('deviceCheck'); sessions[0] && navigate(`/room/${sessions[0].id}`); } },
-                  { key: 'moderationCheck', labelFa: '۴. تنظیم دسترسی‌ها', labelEn: '4. Review roles', action: () => { markChecklist('moderationCheck'); setTab('roles'); } },
+                  { key: 'firstRoom', labelFa: '۱. اولین اتاقت رو بساز', labelEn: '1. Create first room', action: () => setShowCreateSession(true) },
+                  { key: 'copyLink', labelFa: '۲. لینک دعوت رو کپی کن', labelEn: '2. Copy invite link', action: () => sessions[0] && handleCopyRoomLink(sessions[0].id) },
+                  { key: 'deviceCheck', labelFa: '۳. صدا و تصویرت رو تست کن', labelEn: '3. Test camera & mic', action: () => { markChecklist('deviceCheck'); sessions[0] && navigate(`/room/${sessions[0].id}`); } },
+                  { key: 'moderationCheck', labelFa: '۴. دسترسی‌ها رو ببین', labelEn: '4. Review roles', action: () => { markChecklist('moderationCheck'); setTab('roles'); } },
                 ].map((step) => (
                   <button
                     key={step.key}
@@ -1339,11 +1396,11 @@ export const OrganizerDashboard: React.FC = () => {
                   <div className="fv-glass rounded-[22px] p-10 text-center space-y-4">
                     <Video className="w-10 h-10 text-[#935073] dark:text-[#F6DBC0] mx-auto" />
                     <h3 className="text-lg font-semibold">
-                      {isFa ? 'هنوز جلسه‌ای ندارید' : 'No live sessions yet'}
+                      {isFa ? 'هنوز جلسه‌ای نساختی' : 'No live sessions yet'}
                     </h3>
                     <p className="text-sm text-[var(--fv-muted)] max-w-md mx-auto">
                       {isFa
-                        ? 'روی «شروع جلسه» بزنید و اولین اتاق را بسازید.'
+                        ? 'روی «یه جلسه بساز» بزن تا اولین اتاقت آماده بشه. دو دقیقه بیشتر طول نمی‌کشه.'
                         : 'Launch your first online class, webinar, or meeting immediately.'}
                     </p>
                     {hasCap(CAPABILITIES.SESSION_CREATE) && (
@@ -1484,7 +1541,7 @@ export const OrganizerDashboard: React.FC = () => {
                                       <button
                                         type="button"
                                         onClick={() => handleCopyRoomLink(s.id)}
-                                        title={isFa ? 'کپی لینک ورود' : 'Copy room link'}
+                                        title={isFa ? 'لینک ورود رو کپی کن' : 'Copy room link'}
                                         className="h-8 px-2.5 rounded-[9px] fv-glass-blue text-xs inline-flex items-center gap-1 cursor-pointer"
                                       >
                                         <Copy className="w-3.5 h-3.5" />
@@ -1550,7 +1607,7 @@ export const OrganizerDashboard: React.FC = () => {
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                   {hasCap(CAPABILITIES.MEMBER_INVITE) && (
                     <form onSubmit={handleAddMember} className="fv-glass rounded-[20px] p-5 space-y-3">
-                      <h2 className="text-base font-bold">{isFa ? 'دعوت عضو جدید' : 'Invite Member'}</h2>
+                      <h2 className="text-base font-bold">{isFa ? 'یه عضو جدید دعوت کن' : 'Invite Member'}</h2>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <input
                           required
@@ -1592,7 +1649,7 @@ export const OrganizerDashboard: React.FC = () => {
                   {hasCap(CAPABILITIES.MEMBER_INVITE) && (
                     <div className="fv-glass rounded-[20px] p-5 space-y-3">
                       <div className="flex items-center justify-between">
-                        <h2 className="text-base font-bold">{isFa ? 'افزودن گروهی با فایل' : 'Bulk CSV / XLSX Import'}</h2>
+                        <h2 className="text-base font-bold">{isFa ? 'چندتا عضو رو یه‌جا اضافه کن' : 'Bulk CSV / XLSX Import'}</h2>
                         <label className="px-3 py-1.5 rounded-[9px] fv-glass-blue text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer">
                           <Upload className="w-3.5 h-3.5" />
                           <span>{isFa ? 'انتخاب فایل' : 'Upload File'}</span>
@@ -1616,7 +1673,7 @@ export const OrganizerDashboard: React.FC = () => {
                         onClick={() => handlePreviewCsv()}
                         className="h-9 px-4 rounded-[9px] vd-btn-primary text-xs font-semibold cursor-pointer"
                       >
-                        {isFa ? 'بررسی ردیف‌ها' : 'Validate & Preview Rows'}
+                        {isFa ? 'اول ردیف‌ها رو چک کن' : 'Validate & Preview Rows'}
                       </button>
                     </div>
                   )}
@@ -1639,7 +1696,7 @@ export const OrganizerDashboard: React.FC = () => {
                           onClick={handleCommitImport}
                           className="px-4 py-1.5 rounded-[8px] text-xs vd-btn-primary font-semibold cursor-pointer"
                         >
-                          {isFa ? 'ثبت نهایی' : 'Commit Valid Rows'}
+                          {isFa ? 'تأیید و ثبت' : 'Commit Valid Rows'}
                         </button>
                       </div>
                     </div>
@@ -1658,7 +1715,7 @@ export const OrganizerDashboard: React.FC = () => {
 
                 <div className="fv-glass rounded-[20px] p-5 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <h2 className="text-base font-bold">{isFa ? 'اعضای سازمان و تخصیص نقش' : 'Organization Members & Role Assignment'}</h2>
+                    <h2 className="text-base font-bold">{isFa ? 'اعضا و نقش‌هاشون' : 'Organization Members & Role Assignment'}</h2>
                     <input
                       value={memberFilter}
                       onChange={(e) => setMemberFilter(e.target.value)}
@@ -1805,7 +1862,7 @@ export const OrganizerDashboard: React.FC = () => {
                     <h2 className="text-lg font-bold">
                       {editingRoleId
                         ? isFa ? `ویرایش نقش: ${customRoleNameFa}` : `Edit Role: ${customRoleNameEn || customRoleNameFa}`
-                        : isFa ? 'ساخت نقش جدید' : 'Create Custom Role'}
+                        : isFa ? 'یه نقش تازه بساز' : 'Create Custom Role'}
                     </h2>
                     {editingRoleId && (
                       <button
@@ -1840,7 +1897,7 @@ export const OrganizerDashboard: React.FC = () => {
                   {editingRoleIsSystem && (
                     <div className="text-xs text-[var(--fv-muted)]">
                       {isFa
-                        ? 'برای نقش‌های پیش‌فرض می‌توانید دسترسی‌ها را ویرایش کنید (نام نقش سیستمی ثابت است).'
+                        ? 'دسترسی‌های نقش‌های پیش‌فرض رو می‌تونی عوض کنی؛ فقط اسمشون ثابته.'
                         : 'Built-in role titles are fixed, while their capabilities can be customized.'}
                     </div>
                   )}
@@ -1878,7 +1935,7 @@ export const OrganizerDashboard: React.FC = () => {
                     className="h-11 px-6 rounded-[12px] vd-btn-primary text-sm font-semibold cursor-pointer disabled:opacity-50"
                   >
                     {roleSaving
-                      ? isFa ? 'در حال ذخیره...' : 'Saving...'
+                      ? isFa ? 'دارم ذخیره می‌کنم…' : 'Saving...'
                       : editingRoleId
                         ? isFa ? 'ذخیره تغییرات نقش' : 'Update Role Capabilities'
                         : isFa ? 'ذخیره نقش جدید' : 'Save Custom Role'}
@@ -1956,14 +2013,14 @@ export const OrganizerDashboard: React.FC = () => {
                 <div className="fv-glass rounded-[20px] p-6 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h2 className="text-base font-bold">
-                      {isFa ? 'آمار حضور در جلسات' : 'Organization Attendance Overview'}
+                      {isFa ? 'حضور تو جلسه‌ها' : 'Organization Attendance Overview'}
                     </h2>
                     <span className="text-xs text-[var(--fv-muted)]">
-                      {isFa ? 'بر اساس زمان اتصال (بدون تحلیل چهره)' : 'Connection duration only; no gaze scoring'}
+                      {isFa ? 'فقط بر اساس زمان اتصال؛ هیچ تحلیل چهره‌ای در کار نیست' : 'Connection duration only; no gaze scoring'}
                     </span>
                   </div>
                   {attendanceOverview.length === 0 ? (
-                    <div className="text-sm text-[var(--fv-muted)]">{isFa ? 'هنوز آماری ثبت نشده.' : 'No session attendance recorded yet.'}</div>
+                    <div className="text-sm text-[var(--fv-muted)]">{isFa ? 'هنوز آماری ثبت نشده. بعد از اولین جلسه اینجا پر می‌شه.' : 'No session attendance recorded yet.'}</div>
                   ) : (
                     <svg viewBox="0 0 640 160" className="w-full h-40">
                       <defs>
@@ -1993,7 +2050,7 @@ export const OrganizerDashboard: React.FC = () => {
 
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
                   <div className="lg:col-span-5 fv-glass rounded-[20px] p-4 space-y-2">
-                    <h3 className="text-sm font-bold px-2">{isFa ? 'جلسه را انتخاب کنید' : 'Select Session'}</h3>
+                    <h3 className="text-sm font-bold px-2">{isFa ? 'یه جلسه انتخاب کن' : 'Select Session'}</h3>
                     {attendanceOverview.map((s) => (
                       <button
                         key={s.sessionId}
@@ -2080,7 +2137,7 @@ export const OrganizerDashboard: React.FC = () => {
                       </>
                     ) : (
                       <div className="text-sm text-[var(--fv-muted)]">
-                        {isFa ? 'یک جلسه انتخاب کنید.' : 'Select a session to inspect attendance details.'}
+                        {isFa ? 'یه جلسه رو انتخاب کن تا جزئیات حضورش رو ببینی.' : 'Select a session to inspect attendance details.'}
                       </div>
                     )}
                   </div>
@@ -2100,9 +2157,9 @@ export const OrganizerDashboard: React.FC = () => {
               >
                 {hasCap(CAPABILITIES.RECORDING_DOWNLOAD) && (
                   <div className="fv-glass rounded-[20px] p-6 space-y-4">
-                    <h2 className="text-lg font-bold">{isFa ? 'ویدیوهای ضبط‌شده' : 'Manual Recordings Library'}</h2>
+                    <h2 className="text-lg font-bold">{isFa ? 'فیلم جلسه‌های ضبط‌شده' : 'Manual Recordings Library'}</h2>
                     {recordings.length === 0 ? (
-                      <p className="text-sm text-[var(--fv-muted)]">{isFa ? 'هنوز فایلی ضبط نشده.' : 'No manual recordings saved yet.'}</p>
+                      <p className="text-sm text-[var(--fv-muted)]">{isFa ? 'هنوز چیزی ضبط نشده. تو اتاق دکمه‌ی ضبط رو بزن، فیلمش همین‌جا میاد.' : 'No manual recordings saved yet.'}</p>
                     ) : (
                       <div className="space-y-3">
                         {recordings.map((rec) => (
@@ -2156,7 +2213,7 @@ export const OrganizerDashboard: React.FC = () => {
                   <div className="fv-glass rounded-[20px] p-6 space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
-                        <h2 className="text-lg font-bold">{isFa ? 'خلاصه و متن جلسات' : 'AI Transcripts & Summaries'}</h2>
+                        <h2 className="text-lg font-bold">{isFa ? 'متن و خلاصه‌ی جلسه‌ها' : 'AI Transcripts & Summaries'}</h2>
                         <p className="text-xs text-[var(--fv-muted)]">{t.aiMachineNotice}</p>
                       </div>
                       <div className="relative">
@@ -2195,7 +2252,7 @@ export const OrganizerDashboard: React.FC = () => {
                         </div>
                       ))}
                       {aiArtifacts.length === 0 && (
-                        <p className="text-sm text-[var(--fv-muted)]">{isFa ? 'موردی پیدا نشد.' : 'No AI artifacts found.'}</p>
+                        <p className="text-sm text-[var(--fv-muted)]">{isFa ? 'چیزی پیدا نشد.' : 'No AI artifacts found.'}</p>
                       )}
                     </div>
                   </div>
@@ -2215,7 +2272,7 @@ export const OrganizerDashboard: React.FC = () => {
               >
                 <div className="fv-glass rounded-[20px] p-5 flex flex-wrap items-center justify-between gap-4">
                   <div>
-                    <div className="text-xs text-[var(--fv-muted)]">{isFa ? 'بسته فعلی' : 'Current Active Plan'}</div>
+                    <div className="text-xs text-[var(--fv-muted)]">{isFa ? 'پلن فعلی' : 'Current Active Plan'}</div>
                     <div className="text-xl font-bold">
                       {isFa ? billingData.currentPlan?.nameFa : billingData.currentPlan?.nameEn}
                     </div>
@@ -2264,7 +2321,7 @@ export const OrganizerDashboard: React.FC = () => {
                           onClick={() => startSandboxUpgrade(p.id)}
                           className="w-full h-10 rounded-[10px] vd-btn-primary text-xs font-semibold cursor-pointer disabled:opacity-45"
                         >
-                          {isCurrent ? (isFa ? 'بسته فعلی' : 'Current') : isFa ? 'خرید تستی' : 'Start Sandbox Upgrade'}
+                          {isCurrent ? (isFa ? 'پلن فعلی' : 'Current') : isFa ? 'ارتقا (آزمایشی)' : 'Start Sandbox Upgrade'}
                         </button>
                       </motion.div>
                     );
@@ -2273,7 +2330,7 @@ export const OrganizerDashboard: React.FC = () => {
 
                 {billingData.payments.length > 0 && (
                   <div className="fv-glass rounded-[20px] p-5 space-y-3">
-                    <h3 className="text-sm font-bold">{isFa ? 'پرداخت‌های تستی' : 'Sandbox Payment Attempts'}</h3>
+                    <h3 className="text-sm font-bold">{isFa ? 'پرداخت‌های آزمایشی' : 'Sandbox Payment Attempts'}</h3>
                     {billingData.payments.map((pay) => (
                       <div key={pay.id} className="flex flex-wrap items-center justify-between gap-2 py-2 border-b border-[var(--fv-border)] text-xs">
                         <span className="font-mono-tabular">{pay.referenceCode} · {formatToman(pay.amountToman, locale)} · {pay.status}</span>
@@ -2381,7 +2438,7 @@ export const OrganizerDashboard: React.FC = () => {
                 )}
 
                 <div className="fv-glass rounded-[20px] p-5 space-y-3">
-                  <h2 className="text-base font-bold">{isFa ? 'گزارش کارها' : 'Security Audit Log'}</h2>
+                  <h2 className="text-base font-bold">{isFa ? 'گزارش فعالیت‌ها' : 'Security Audit Log'}</h2>
                   <div className="max-h-64 overflow-y-auto space-y-2 text-xs">
                     {auditEvents.map((ev) => (
                       <div key={ev.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5 border-b border-[var(--fv-border)]">
@@ -2404,7 +2461,7 @@ export const OrganizerDashboard: React.FC = () => {
                 transition={{ duration: 0.22 }}
                 className="fv-glass rounded-[20px] p-6 space-y-4"
               >
-                <h2 className="text-lg font-bold">{isFa ? 'مدیریت کل سازمان‌ها' : 'Platform Super Admin Tenants'}</h2>
+                <h2 className="text-lg font-bold">{isFa ? 'همه‌ی سازمان‌ها' : 'Platform Super Admin Tenants'}</h2>
                 <div className="space-y-2">
                   {adminData.organizations?.map((org: any) => (
                     <div key={org.id} className="flex items-center justify-between p-3 rounded-[12px] fv-glass-blue text-sm">
@@ -2422,7 +2479,7 @@ export const OrganizerDashboard: React.FC = () => {
                           org.emergencyDisabled ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'
                         }`}
                       >
-                        {org.emergencyDisabled ? (isFa ? 'فعال کردن' : 'Re-enable') : (isFa ? 'توقف فوری' : 'Emergency Disable')}
+                        {org.emergencyDisabled ? (isFa ? 'فعال کردن' : 'Re-enable') : (isFa ? 'توقف اضطراری' : 'Emergency Disable')}
                       </button>
                     </div>
                   ))}
@@ -2490,13 +2547,13 @@ export const OrganizerDashboard: React.FC = () => {
                 required
                 value={newTitle}
                 onChange={(e) => setNewTitle(e.target.value)}
-                placeholder={isFa ? 'عنوان جلسه' : 'Session title (required)'}
+                placeholder={isFa ? 'اسم جلسه' : 'Session title (required)'}
                 className="w-full h-11 px-4 rounded-[12px] vd-surface-input text-sm"
               />
               <input
                 value={newDesc}
                 onChange={(e) => setNewDesc(e.target.value)}
-                placeholder={isFa ? 'توضیح کوتاه (اختیاری)' : 'Short description (optional)'}
+                placeholder={isFa ? 'یه توضیح کوتاه (اگه خواستی)' : 'Short description (optional)'}
                 className="w-full h-10 px-4 rounded-[12px] vd-surface-input text-sm"
               />
 
@@ -2516,7 +2573,7 @@ export const OrganizerDashboard: React.FC = () => {
                   </select>
                 </div>
                 <div className="space-y-1">
-                  <label className="text-xs font-medium">{isFa ? 'حداکثر ظرفیت شرکت‌کنندگان' : 'Max Participants'}</label>
+                  <label className="text-xs font-medium">{isFa ? 'حداکثر چند نفر؟' : 'Max Participants'}</label>
                   <input
                     type="number"
                     min={2}
@@ -2543,7 +2600,7 @@ export const OrganizerDashboard: React.FC = () => {
               <div className="space-y-1">
                 <label className="text-xs font-medium inline-flex items-center gap-1.5">
                   <Calendar className="w-3.5 h-3.5 text-[#935073] dark:text-[#F6DBC0]" />
-                  <span>{isFa ? 'زمان برگزاری (اختیاری)' : 'Scheduled Date/Time (optional)'}</span>
+                  <span>{isFa ? 'کی برگزار می‌شه؟ (اگه خواستی)' : 'Scheduled Date/Time (optional)'}</span>
                 </label>
                 <input
                   type="datetime-local"
@@ -2556,14 +2613,14 @@ export const OrganizerDashboard: React.FC = () => {
               <div className="p-3.5 rounded-[14px] fv-glass-blue space-y-2.5 text-xs">
                 <label className="flex items-center gap-2 font-semibold cursor-pointer">
                   <input type="checkbox" checked={newPublicReg} onChange={(e) => setNewPublicReg(e.target.checked)} />
-                  <span>{isFa ? 'ثبت‌نام عمومی و فروش بلیط وبینار (تومان)' : 'Enable Public Webinar Registration & Toman Ticketing'}</span>
+                  <span>{isFa ? 'ثبت‌نام عمومی و فروش بلیط وبینار (به تومان)' : 'Enable Public Webinar Registration & Toman Ticketing'}</span>
                 </label>
                 {newPublicReg && (
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
                     <input
                       value={initTicketTitle}
                       onChange={(e) => setInitTicketTitle(e.target.value)}
-                      placeholder={isFa ? 'عنوان بلیط (مثلاً عادی)' : 'Ticket tier title'}
+                      placeholder={isFa ? 'اسم بلیط (مثلاً عادی)' : 'Ticket tier title'}
                       className="h-9 px-3 rounded-[9px] vd-surface-input text-xs"
                     />
                     <input
@@ -2572,7 +2629,7 @@ export const OrganizerDashboard: React.FC = () => {
                       step={1000}
                       value={initTicketPriceToman}
                       onChange={(e) => setInitTicketPriceToman(Math.max(0, Number(e.target.value) || 0))}
-                      placeholder={isFa ? 'قیمت (تومان، ۰=رایگان)' : 'Price (Toman, 0=Free)'}
+                      placeholder={isFa ? 'قیمت (تومان؛ ۰ یعنی رایگان)' : 'Price (Toman, 0=Free)'}
                       className="h-9 px-3 rounded-[9px] vd-surface-input text-xs font-mono-tabular"
                     />
                     <input
@@ -2580,7 +2637,7 @@ export const OrganizerDashboard: React.FC = () => {
                       min={1}
                       value={initTicketCapacity}
                       onChange={(e) => setInitTicketCapacity(e.target.value)}
-                      placeholder={isFa ? 'ظرفیت بلیط (اختیاری)' : 'Tier cap (opt.)'}
+                      placeholder={isFa ? 'ظرفیت این بلیط (اگه خواستی)' : 'Tier cap (opt.)'}
                       className="h-9 px-3 rounded-[9px] vd-surface-input text-xs font-mono-tabular"
                     />
                   </div>
@@ -2590,15 +2647,15 @@ export const OrganizerDashboard: React.FC = () => {
               <div className="space-y-2 text-xs">
                 <label className="flex items-center gap-2 cursor-pointer">
                   <input type="checkbox" checked={newGuestEnabled} onChange={(e) => setNewGuestEnabled(e.target.checked)} />
-                  <span>{isFa ? 'ورود مهمان بدون ثبت‌نام' : 'Allow guest entry without account'}</span>
+                  <span>{isFa ? 'مهمان‌ها بدون ثبت‌نام بیان تو' : 'Allow guest entry without account'}</span>
                 </label>
                 <label className="flex items-center gap-2 cursor-pointer">
                   <input type="checkbox" checked={newWatermark} onChange={(e) => setNewWatermark(e.target.checked)} />
-                  <span>{isFa ? 'نمایش نام روی تصویر' : 'Show optional participant display watermark'}</span>
+                  <span>{isFa ? 'اسم هر نفر روی تصویرش دیده بشه' : 'Show optional participant display watermark'}</span>
                 </label>
                 <label className="flex items-center gap-2 cursor-pointer">
                   <input type="checkbox" checked={newPrivateChat} onChange={(e) => setNewPrivateChat(e.target.checked)} />
-                  <span>{isFa ? 'چت خصوصی بین اعضا' : 'Enable 1:1 private chat'}</span>
+                  <span>{isFa ? 'چت خصوصی بین اعضا باز باشه' : 'Enable 1:1 private chat'}</span>
                 </label>
               </div>
 
@@ -2615,7 +2672,7 @@ export const OrganizerDashboard: React.FC = () => {
                   disabled={creatingSession}
                   className="h-10 px-5 rounded-[10px] vd-btn-primary text-xs font-semibold cursor-pointer disabled:opacity-60"
                 >
-                  {creatingSession ? (isFa ? 'در حال ساخت...' : 'Creating...') : isFa ? 'ساخت و ورود' : 'Create & Open Room'}
+                  {creatingSession ? (isFa ? 'دارم می‌سازم…' : 'Creating...') : isFa ? 'بساز و برو تو' : 'Create & Open Room'}
                 </button>
               </div>
             </motion.form>
@@ -2639,11 +2696,11 @@ export const OrganizerDashboard: React.FC = () => {
               className="fv-glass w-full max-w-sm rounded-[24px] p-6 space-y-4"
             >
               <h3 className="text-base font-bold">
-                {isFa ? 'بستن جلسه برای همه؟' : 'Close this session for everyone?'}
+                {isFa ? 'جلسه برای همه بسته بشه؟' : 'Close this session for everyone?'}
               </h3>
               <p className="text-xs text-[var(--fv-muted)] leading-relaxed">
                 {isFa
-                  ? 'با بستن جلسه، اتاق برای همه تمام می‌شود و لینک‌های ورود غیرفعال می‌شوند.'
+                  ? 'با بستن جلسه، اتاق برای همه تموم می‌شه و لینک‌های ورودش از کار می‌افته. این کار برگشت نداره.'
                   : 'All active join links will be revoked and the room will close for everyone.'}
               </p>
               <div className="flex items-center justify-end gap-2">
@@ -2660,7 +2717,7 @@ export const OrganizerDashboard: React.FC = () => {
                   onClick={() => void confirmCloseSession()}
                   className="h-9 px-4 rounded-[10px] bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
                 >
-                  {closingSession ? (isFa ? 'در حال بستن...' : 'Closing...') : isFa ? 'تایید و بستن' : 'Close Session'}
+                  {closingSession ? (isFa ? 'دارم می‌بندم…' : 'Closing...') : isFa ? 'آره، ببندش' : 'Close Session'}
                 </button>
               </div>
             </motion.div>
@@ -2684,7 +2741,7 @@ export const OrganizerDashboard: React.FC = () => {
               className="fv-glass w-full max-w-md rounded-[26px] p-6 space-y-4"
             >
               <div className="flex items-center justify-between">
-                <h3 className="text-base font-bold">{isFa ? 'دعوت‌نامه‌های جلسه' : 'Session Invitations'}</h3>
+                <h3 className="text-base font-bold">{isFa ? 'دعوت‌نامه‌های این جلسه' : 'Session Invitations'}</h3>
                 <button type="button" onClick={() => setInviteSessionId(null)} className="text-xs text-[var(--fv-muted)] cursor-pointer">
                   {isFa ? 'بستن' : 'Close'}
                 </button>
@@ -2714,7 +2771,7 @@ export const OrganizerDashboard: React.FC = () => {
                   className="w-full h-10 px-3 rounded-[10px] vd-surface-input text-xs"
                 />
                 <button type="submit" className="w-full h-10 rounded-[10px] vd-btn-primary text-xs font-semibold cursor-pointer">
-                  {isFa ? 'ساخت لینک دعوت' : 'Issue Invite Token'}
+                  {isFa ? 'لینک دعوت بساز' : 'Issue Invite Token'}
                 </button>
               </form>
               <div className="max-h-52 overflow-y-auto space-y-2 text-xs">
@@ -2776,14 +2833,14 @@ export const OrganizerDashboard: React.FC = () => {
                 type="number"
                 value={correctMinutes}
                 onChange={(e) => setCorrectMinutes(Number(e.target.value))}
-                placeholder={isFa ? 'تغییر به دقیقه (+ یا -)' : 'Delta minutes (+ or -)'}
+                placeholder={isFa ? 'چند دقیقه کم یا زیاد بشه؟ (+ یا -)' : 'Delta minutes (+ or -)'}
                 className="w-full h-10 px-3 rounded-[10px] vd-surface-input text-xs"
               />
               <input
                 required
                 value={correctReason}
                 onChange={(e) => setCorrectReason(e.target.value)}
-                placeholder={isFa ? 'دلیل تغییر (الزامی)' : 'Audit reason (required)'}
+                placeholder={isFa ? 'دلیلش چیه؟ (حتماً بنویس)' : 'Audit reason (required)'}
                 className="w-full h-10 px-3 rounded-[10px] vd-surface-input text-xs"
               />
               <div className="flex justify-end gap-2">
@@ -2822,10 +2879,10 @@ export const OrganizerDashboard: React.FC = () => {
                   </span>
                   <div className="min-w-0">
                     <h3 className="text-base sm:text-lg font-bold truncate">
-                      {ticketingData?.session.title || (isFa ? 'مدیریت بلیط و ثبت‌نام' : 'Webinar Ticketing')}
+                      {ticketingData?.session.title || (isFa ? 'بلیط‌ها و ثبت‌نام‌ها' : 'Webinar Ticketing')}
                     </h3>
                     <p className="text-xs text-[var(--fv-muted)]">
-                      {isFa ? 'تعریف بلیط به تومان، کد تخفیف و لیست شرکت‌کنندگان' : 'Toman ticket tiers, promo coupons & attendee check-in'}
+                      {isFa ? 'بلیط تعریف کن، کد تخفیف بساز و لیست شرکت‌کننده‌ها رو ببین' : 'Toman ticket tiers, promo coupons & attendee check-in'}
                     </p>
                   </div>
                 </div>
@@ -2861,14 +2918,14 @@ export const OrganizerDashboard: React.FC = () => {
 
               {ticketingLoading || !ticketingData ? (
                 <div className="py-12 text-center text-sm text-[var(--fv-muted)]">
-                  {isFa ? 'در حال بارگذاری اطلاعات بلیط‌ها...' : 'Loading ticketing workspace...'}
+                  {isFa ? 'دارم بلیط‌ها رو میارم…' : 'Loading ticketing workspace...'}
                 </div>
               ) : (
                 <div className="space-y-6">
                   {/* Top Summary & Public Toggle */}
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                     <div className="p-3.5 rounded-[14px] fv-glass-blue space-y-1">
-                      <div className="text-[11px] text-[var(--fv-muted)]">{isFa ? 'کل فروش تاییدشده' : 'Confirmed Revenue'}</div>
+                      <div className="text-[11px] text-[var(--fv-muted)]">{isFa ? 'فروش تأییدشده' : 'Confirmed Revenue'}</div>
                       <div className="text-sm sm:text-base font-bold font-mono-tabular">
                         {formatToman(ticketingData.stats.totalRevenueToman, locale)}
                       </div>
@@ -2900,10 +2957,10 @@ export const OrganizerDashboard: React.FC = () => {
                         <span>
                           {ticketingData.session.publicRegistrationEnabled
                             ? isFa
-                              ? 'فعال (کلیک برای توقف)'
+                              ? 'فعال (برای توقف کلیک کن)'
                               : 'Open (Click to Pause)'
                             : isFa
-                              ? 'غیرفعال (کلیک برای فعال‌سازی)'
+                              ? 'غیرفعال (برای فعال شدن کلیک کن)'
                               : 'Paused (Click to Open)'}
                         </span>
                       </div>
@@ -2942,7 +2999,7 @@ export const OrganizerDashboard: React.FC = () => {
                           <input
                             value={tkDescFa}
                             onChange={(e) => setTkDescFa(e.target.value)}
-                            placeholder={isFa ? 'توضیح کوتاه (اختیاری)' : 'Short description (optional)'}
+                            placeholder={isFa ? 'یه توضیح کوتاه (اگه خواستی)' : 'Short description (optional)'}
                             className="flex-1 h-9 px-3 rounded-[9px] vd-surface-input text-xs"
                           />
                           <input
@@ -2966,7 +3023,7 @@ export const OrganizerDashboard: React.FC = () => {
                       <div className="space-y-2 max-h-52 overflow-y-auto">
                         {ticketingData.tickets.length === 0 ? (
                           <div className="text-xs text-[var(--fv-muted)] py-2">
-                            {isFa ? 'هنوز بلیطی تعریف نشده. اولین بلیط را بالا اضافه کنید.' : 'No ticket tiers yet.'}
+                            {isFa ? 'هنوز بلیطی تعریف نشده. از بالا اولین بلیط رو اضافه کن.' : 'No ticket tiers yet.'}
                           </div>
                         ) : (
                           ticketingData.tickets.map((tk) => (
@@ -3059,7 +3116,7 @@ export const OrganizerDashboard: React.FC = () => {
                       <div className="space-y-2 max-h-52 overflow-y-auto">
                         {ticketingData.coupons.length === 0 ? (
                           <div className="text-xs text-[var(--fv-muted)] py-2">
-                            {isFa ? 'هنوز کد تخفیفی ثبت نشده است.' : 'No discount coupons yet.'}
+                            {isFa ? 'هنوز کد تخفیفی نساختی.' : 'No discount coupons yet.'}
                           </div>
                         ) : (
                           ticketingData.coupons.map((cp) => (
@@ -3098,7 +3155,7 @@ export const OrganizerDashboard: React.FC = () => {
                       <input
                         value={regSearch}
                         onChange={(e) => setRegSearch(e.target.value)}
-                        placeholder={isFa ? 'جستجو با نام، موبایل یا کد بلیط...' : 'Search name, phone, ticket code...'}
+                        placeholder={isFa ? 'اسم، موبایل یا کد بلیط رو بنویس…' : 'Search name, phone, ticket code...'}
                         className="h-9 px-3 rounded-[9px] vd-surface-input text-xs w-full sm:w-64"
                       />
                     </div>
@@ -3210,7 +3267,7 @@ export const OrganizerDashboard: React.FC = () => {
                           {ticketingData.registrations.length === 0 && (
                             <tr>
                               <td colSpan={6} className="p-4 text-center text-[var(--fv-muted)]">
-                                {isFa ? 'هنوز کسی ثبت‌نام نکرده است.' : 'No registrations yet.'}
+                                {isFa ? 'هنوز کسی ثبت‌نام نکرده؛ لینک رو پخش کن!' : 'No registrations yet.'}
                               </td>
                             </tr>
                           )}
@@ -3243,13 +3300,13 @@ export const OrganizerDashboard: React.FC = () => {
             >
               <div className="flex items-center gap-2 font-bold text-base">
                 <Building2 className="w-4 h-4 text-[#935073] dark:text-[#F6DBC0]" />
-                <span>{isFa ? 'فضای کاری جدید' : 'New Organization Workspace'}</span>
+                <span>{isFa ? 'یه فضای کاری جدید' : 'New Organization Workspace'}</span>
               </div>
               <input
                 required
                 value={newOrgName}
                 onChange={(e) => setNewOrgName(e.target.value)}
-                placeholder={isFa ? 'نام آموزشگاه یا تیم' : 'Organization name'}
+                placeholder={isFa ? 'اسم آموزشگاه یا تیم' : 'Organization name'}
                 className="w-full h-10 px-3 rounded-[10px] vd-surface-input text-sm"
               />
               <div className="flex justify-end gap-2">

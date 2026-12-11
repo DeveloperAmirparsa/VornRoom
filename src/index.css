@@ -369,10 +369,7 @@
 /* Never animate decorative layers while the tab is hidden. */
 :root[data-page-hidden="true"] .vd-orb-a,
 :root[data-page-hidden="true"] .vd-orb-b,
-:root[data-page-hidden="true"] .vd-orb-c,
-:root[data-page-hidden="true"] .portal-core-breathe,
-:root[data-page-hidden="true"] .portal-ray-sweep,
-:root[data-page-hidden="true"] .portal-scroll-cue {
+:root[data-page-hidden="true"] .vd-orb-c {
   animation-play-state: paused !important;
 }
 
@@ -424,120 +421,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Cinematic Portal Hero Utilities */
-.font-vorn-portal-wordmark {
-  font-family: 'Pinyon Script', 'Cormorant Garamond', Georgia, serif;
-  font-style: italic;
-  font-weight: 400;
-  letter-spacing: 0.03em;
-  line-height: 1.05;
-  background: linear-gradient(135deg, #F0F9FF 0%, #93C5FD 48%, #67E8F9 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  filter: drop-shadow(0 0 18px rgba(103, 232, 249, 0.45));
-}
-
-.portal-cta-glow {
-  position: relative;
-  overflow: hidden;
-  background: linear-gradient(135deg, #2563EB 0%, #4F46E5 52%, #0EA5E9 100%);
-  color: #F0F9FF;
-  border: 1px solid rgba(165, 243, 252, 0.45);
-  box-shadow:
-    0 14px 36px -10px rgba(56, 189, 248, 0.55),
-    0 0 24px -4px rgba(59, 40, 137, 0.65),
-    inset 0 1px 0 rgba(240, 249, 255, 0.42);
-  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.24s ease, filter 0.24s ease;
-}
-
-.portal-cta-glow::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(112deg, transparent 22%, rgba(240, 249, 255, 0.36) 50%, transparent 78%);
-  transform: translateX(-125%);
-  transition: transform 0.7s cubic-bezier(0.22, 1, 0.36, 1);
-  pointer-events: none;
-}
-
-.portal-cta-glow:hover::after {
-  transform: translateX(125%);
-}
-
-.portal-cta-glow:hover {
-  transform: translateY(-2px);
-  filter: brightness(1.08);
-  box-shadow:
-    0 18px 42px -10px rgba(56, 189, 248, 0.7),
-    0 0 32px rgba(103, 232, 249, 0.45),
-    inset 0 1px 0 rgba(255, 255, 255, 0.55);
-}
-
-.portal-cta-glow:active {
-  transform: translateY(0) scale(0.97);
-}
-
-.portal-glass-card {
-  background: linear-gradient(155deg, rgba(24, 15, 62, 0.68) 0%, rgba(45, 28, 110, 0.42) 100%);
-  border: 1px solid rgba(165, 243, 252, 0.2);
-  box-shadow:
-    0 24px 64px -20px rgba(6, 3, 22, 0.8),
-    inset 0 1px 0 rgba(224, 242, 254, 0.16);
-}
-
-@supports (backdrop-filter: blur(12px)) {
-  .portal-glass-card {
-    backdrop-filter: blur(20px) saturate(155%);
-  }
-}
-
-@keyframes portalCoreBreathe {
-  0%, 100% {
-    opacity: 0.74;
-    transform: translate3d(-50%, 0, 0) scale(0.97, 0.99);
-  }
-  50% {
-    opacity: 1;
-    transform: translate3d(-50%, 0, 0) scale(1.04, 1.03);
-  }
-}
-
-@keyframes portalRaySweep {
-  0%, 100% {
-    opacity: 0.38;
-  }
-  50% {
-    opacity: 0.64;
-  }
-}
-
-@keyframes portalScrollCue {
-  0%, 100% {
-    transform: translate3d(0, 0, 0);
-    opacity: 0.55;
-  }
-  50% {
-    transform: translate3d(0, 7px, 0);
-    opacity: 1;
-  }
-}
-
-.portal-core-breathe {
-  animation: portalCoreBreathe 6.5s ease-in-out infinite;
-  will-change: transform, opacity;
-}
-
-.portal-ray-sweep {
-  animation: portalRaySweep 5.5s ease-in-out infinite;
-  will-change: opacity;
-}
-
-.portal-scroll-cue {
-  animation: portalScrollCue 2.4s ease-in-out infinite;
-  will-change: transform, opacity;
-}
-
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
@@ -545,6 +428,152 @@
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* ============================================================================
+   Floating navigation: the island, its handle, the floating header and the phone dock.
+   Nothing here touches the viewport edge; every piece hovers with its own radius and depth.
+   ============================================================================ */
+.vd-island {
+  border-radius: 30px;
+  background: linear-gradient(160deg, var(--fv-glass), var(--fv-glass-secondary));
+  border: 1px solid var(--fv-border);
+  box-shadow:
+    0 34px 70px -28px rgba(80, 45, 85, 0.5),
+    0 12px 28px -12px rgba(147, 80, 115, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.75),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+}
+
+.dark .vd-island {
+  box-shadow:
+    0 38px 80px -26px rgba(4, 1, 7, 0.9),
+    0 12px 30px -12px rgba(147, 80, 115, 0.3),
+    inset 0 1px 0 rgba(248, 244, 233, 0.16),
+    inset 0 0 0 1px rgba(248, 244, 233, 0.05);
+}
+
+.vd-island-glow {
+  background:
+    radial-gradient(120% 100% at 50% -10%, rgba(147, 80, 115, 0.26), transparent 70%),
+    linear-gradient(to bottom, rgba(246, 219, 192, 0.2), transparent);
+}
+
+.dark .vd-island-glow {
+  background:
+    radial-gradient(120% 100% at 50% -10%, rgba(147, 80, 115, 0.4), transparent 70%),
+    linear-gradient(to bottom, rgba(246, 219, 192, 0.08), transparent);
+}
+
+@supports (backdrop-filter: blur(12px)) {
+  .vd-island,
+  .vd-float-bar,
+  .vd-dock {
+    backdrop-filter: blur(16px) saturate(150%);
+  }
+
+  :root[data-perf="high"] .vd-island,
+  :root[data-perf="high"] .vd-float-bar,
+  :root[data-perf="high"] .vd-dock {
+    backdrop-filter: blur(24px) saturate(170%);
+  }
+
+  :root[data-perf="low"] .vd-island,
+  :root[data-perf="low"] .vd-float-bar,
+  :root[data-perf="low"] .vd-dock {
+    backdrop-filter: blur(6px) saturate(120%);
+  }
+
+  :root[data-perf="ultra"] .vd-island,
+  :root[data-perf="ultra"] .vd-float-bar,
+  :root[data-perf="ultra"] .vd-dock {
+    backdrop-filter: none;
+  }
+}
+
+:root[data-perf="ultra"] .vd-island,
+:root[data-perf="ultra"] .vd-float-bar,
+:root[data-perf="ultra"] .vd-dock {
+  box-shadow: 0 2px 8px rgba(80, 45, 85, 0.16);
+}
+
+.vd-nav-pill {
+  background: linear-gradient(135deg, #502D55 0%, #7A4166 55%, #935073 100%);
+  box-shadow:
+    0 14px 26px -12px rgba(147, 80, 115, 0.95),
+    inset 0 1px 0 rgba(246, 219, 192, 0.35);
+}
+
+.dark .vd-nav-pill {
+  background: linear-gradient(135deg, #935073 0%, #6E3A6F 60%, #502D55 100%);
+  box-shadow:
+    0 14px 28px -12px rgba(147, 80, 115, 0.75),
+    inset 0 1px 0 rgba(246, 219, 192, 0.3);
+}
+
+.vd-nav-row:focus-visible {
+  outline-offset: -2px;
+  border-radius: 18px;
+}
+
+.vd-edge-toggle {
+  position: absolute;
+  inset-inline-end: -14px;
+  top: 84px;
+  z-index: 30;
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  background: var(--fv-surface);
+  color: var(--fv-primary);
+  border: 1px solid var(--fv-border-strong);
+  box-shadow: 0 8px 18px -6px rgba(80, 45, 85, 0.45);
+  cursor: pointer;
+  transition: transform 0.2s ease, background 0.2s ease, color 0.2s ease;
+}
+
+.dark .vd-edge-toggle {
+  color: #F6DBC0;
+}
+
+.vd-edge-toggle:hover {
+  transform: scale(1.12);
+  background: var(--fv-primary);
+  color: #F8F4E9;
+}
+
+.vd-float-bar {
+  background: linear-gradient(145deg, var(--fv-glass), var(--fv-glass-secondary));
+  border: 1px solid var(--fv-border);
+  border-radius: 24px;
+  box-shadow:
+    0 22px 44px -26px rgba(80, 45, 85, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.7);
+}
+
+.dark .vd-float-bar {
+  box-shadow:
+    0 24px 48px -24px rgba(4, 1, 7, 0.85),
+    inset 0 1px 0 rgba(248, 244, 233, 0.12);
+}
+
+.vd-dock {
+  bottom: max(0.75rem, env(safe-area-inset-bottom));
+  border-radius: 26px;
+  background: linear-gradient(145deg, var(--fv-glass), var(--fv-glass-secondary));
+  border: 1px solid var(--fv-border-strong);
+  box-shadow:
+    0 24px 44px -16px rgba(80, 45, 85, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.7);
+}
+
+.dark .vd-dock {
+  box-shadow:
+    0 26px 50px -16px rgba(4, 1, 7, 0.9),
+    inset 0 1px 0 rgba(248, 244, 233, 0.14);
 }
 
 /* ============================================================================

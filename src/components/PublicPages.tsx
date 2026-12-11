@@ -48,27 +48,27 @@ const HELP_ARTICLES = [
     id: 'getting-started',
     categoryFa: 'شروع کار',
     categoryEn: 'Getting Started',
-    titleFa: 'اولین کلاست رو تو چند ثانیه بساز',
+    titleFa: 'اولین کلاست رو تو چند ثانیه راه بنداز',
     titleEn: 'Launch your first live session in seconds',
-    bodyFa: 'واردشو، از داشبورد یه جلسه بساز، قالبش رو انتخاب کن و لینک ورود رو برای شاگردا بفرست.',
+    bodyFa: 'وارد شو، از داشبورد یه جلسه بساز، قالبش رو انتخاب کن و لینک ورود رو برای شاگردات بفرست. همین‌قدر ساده.',
     bodyEn: 'Sign in, create a session from the dashboard, choose a template, and share the join link.',
   },
   {
     id: 'device-setup',
     categoryFa: 'صدا و تصویر',
     categoryEn: 'Device Setup',
-    titleFa: 'میکروفونت رو تست کن، یا فقط صدا بفرست',
+    titleFa: 'میکروفونت رو تست کن، یا فقط با صدا بیا',
     titleEn: 'Test your mic, and switch to audio-only',
-    bodyFa: 'قبل از ورود می‌تونی سطح صدات رو ببینی. اگه نتت ضعیفه، دوربین رو خاموش کن و فقط صدا بفرست.',
+    bodyFa: 'قبل از اینکه وارد شی، سطح صدات رو می‌بینی. اگه نتت ضعیفه، دوربین رو خاموش کن و فقط صدا بفرست؛ کلاس همچنان روونه.',
     bodyEn: 'Check your input level before joining, then turn the camera off and keep audio on a slow connection.',
   },
   {
     id: 'hosting-class',
     categoryFa: 'کلاس آنلاین',
     categoryEn: 'Hosting a Class',
-    titleFa: 'تخته سفید و اجازه‌ی نوشتن برای شاگردا',
+    titleFa: 'تخته سفید، و اینکه کی اجازه‌ی نوشتن داره',
     titleEn: 'Multi-page whiteboard and drawing rights',
-    bodyFa: 'تخته سفید تا ۱۰ صفحه‌ی همزمان داره. از لیست آدما می‌تونی به هر شاگرد اجازه‌ی نوشتن بدی یا ازش بگیری.',
+    bodyFa: 'تخته سفید تا ۱۰ صفحه داره. از لیست آدم‌ها می‌تونی به هر شاگرد اجازه‌ی نوشتن بدی یا پسش بگیری؛ هر وقت دلت خواست.',
     bodyEn: 'The board keeps up to ten pages in sync. Grant or revoke drawing rights per learner from the people list.',
   },
   {
@@ -77,16 +77,16 @@ const HELP_ARTICLES = [
     categoryEn: 'Moderation',
     titleFa: 'راه‌های ورود و اتاق انتظار',
     titleEn: 'Join policies and the waiting lobby',
-    bodyFa: 'لینک باز، دعوت‌نامه‌ی اختصاصی، رمز ورود، فقط حساب‌دارها، یا تأیید میزبان. هر جلسه یکی‌شون رو انتخاب می‌کنه.',
+    bodyFa: 'لینک باز، دعوت‌نامه‌ی اختصاصی، رمز ورود، فقط اعضای حساب‌دار، یا تأیید خودت. برای هر جلسه یکی رو انتخاب می‌کنی.',
     bodyEn: 'Open link, invite token, passcode, account-only entry, or host-approved lobby — one per session.',
   },
   {
     id: 'attendance',
     categoryFa: 'حضور و غیاب',
     categoryEn: 'Attendance',
-    titleFa: 'گزارش حضور با ساعت سرور',
+    titleFa: 'گزارش حضوری که می‌شه بهش اعتماد کرد',
     titleEn: 'Attendance on the server clock',
-    bodyFa: 'ورود و خروج هرکس با ساعت سرور ثبت می‌شه، برگشت‌ها جدا شمرده می‌شن و خروجی CSV و XLSX داری.',
+    bodyFa: 'ورود و خروج هر نفر با ساعت سرور ثبت می‌شه (نه ساعت گوشی خودش!)، برگشت‌های وسط کلاس جدا حساب می‌شن و خروجی CSV و XLSX هم داری.',
     bodyEn: 'Each join and leave is stamped by the server, reconnects are counted separately, and export runs to CSV and XLSX.',
   },
   {
@@ -95,25 +95,25 @@ const HELP_ARTICLES = [
     categoryEn: 'Recording',
     titleFa: 'ضبط دستی و دانلود خصوصی',
     titleEn: 'Manual recording and private downloads',
-    bodyFa: 'ضبط فقط وقتی شروع می‌شه که میزبان دکمه‌ش رو بزنه، و همه تو اتاق نشونه‌ش رو می‌بینن.',
+    bodyFa: 'ضبط فقط وقتی شروع می‌شه که میزبان دکمه‌ش رو بزنه، و همه تو اتاق نشونه‌ش رو می‌بینن. هیچ ضبط پنهونی در کار نیست.',
     bodyEn: 'Recording starts only when the host presses it, and everyone in the room sees the indicator.',
   },
   {
     id: 'billing',
     categoryFa: 'تعرفه‌ها',
     categoryEn: 'Billing',
-    titleFa: 'فرق پلن رایگان با پلن‌های پولی',
+    titleFa: 'پلن رایگان یا پولی؟ فرقشون چیه',
     titleEn: 'Free and paid entitlements in Toman',
-    bodyFa: 'پلن رایگان برای شروع کافیه. پلن‌های پولی ظرفیت رو بیشتر می‌کنن و ضبط، گروه‌بندی و بلیط‌فروشی وبینار رو باز می‌کنن.',
+    bodyFa: 'پلن رایگان برای شروع کاملاً کافیه. پلن‌های پولی ظرفیت رو بیشتر می‌کنن و ضبط، اتاق‌های گروهی و بلیط‌فروشی وبینار رو برات باز می‌کنن.',
     bodyEn: 'The free plan is enough to start. Paid plans raise capacity and unlock recording, breakouts and ticketing.',
   },
   {
     id: 'troubleshooting',
     categoryFa: 'رفع مشکل',
     categoryEn: 'Troubleshooting',
-    titleFa: 'اگه صدا قطع شد یا اینترنت رفت',
+    titleFa: 'صدا قطع شد یا اینترنت پرید؟',
     titleEn: 'Mic permissions and automatic reconnects',
-    bodyFa: 'دسترسی میکروفون رو تو مرورگر چک کن. وقتی اینترنت برگشت، اتاق خودش دوباره وصل می‌شه.',
+    bodyFa: 'اول ببین مرورگر اجازه‌ی میکروفون رو داده یا نه. وقتی اینترنت برگرده، اتاق خودش دوباره وصل می‌شه؛ لازم نیست کاری بکنی.',
     bodyEn: 'Check mic permissions in the browser. When the network returns, the room reconnects on its own.',
   },
 ];
@@ -122,19 +122,19 @@ const CLASS_STEPS = [
   {
     anchor: 'pre-join',
     no: '01',
-    titleFa: 'اول دستگاهت رو چک کن',
+    titleFa: 'اول دستگاهت رو امتحان کن',
     titleEn: 'Device check before you join',
-    bodyFa: 'دوربین و میکروفونت رو قبل از ورود می‌بینی و سطح صدات رو چک می‌کنی. اگه اینترنتت ضعیفه، فقط صدا رو روشن بذار. هرکی دیرتر برسه، تو اتاق انتظار می‌مونه تا میزبان راهش بده.',
+    bodyFa: 'قبل از ورود، دوربین و میکروفونت رو می‌بینی و سطح صدات رو چک می‌کنی. اگه اینترنتت ضعیفه، فقط صدا رو روشن بذار. اگه کسی دیر رسید، تو اتاق انتظار می‌مونه تا میزبان راهش بده.',
     bodyEn: 'Camera and mic preview, a live input level, and an audio-only choice. Anyone arriving later waits in a lobby the host approves.',
-    metaFa: 'بدون نصب · توی مرورگر',
+    metaFa: 'بدون نصب · همون تو مرورگر',
     metaEn: 'No install · runs in the browser',
   },
   {
     anchor: 'live-stage',
     no: '02',
-    titleFa: 'اتاق زنده، همیشه سر جاش',
+    titleFa: 'اتاق زنده‌ای که شلوغ‌ت نمی‌کنه',
     titleEn: 'A live stage that stays put',
-    bodyFa: 'میزبان و بقیه هر کدوم چیدمان خودشون رو دارن. لیست آدم‌ها، چت، سوال و جواب، نظرسنجی و فایل‌ها هر کدوم تو یه کشوی جدان، پس صحنه‌ی اصلی کوچیک نمی‌شه.',
+    bodyFa: 'هر کس چیدمان خودش رو داره. لیست آدم‌ها، چت، پرسش و پاسخ، نظرسنجی و فایل‌ها هر کدوم تو یه کشوی جدان، پس صحنه‌ی اصلی هیچ‌وقت تنگ نمی‌شه.',
     bodyEn: 'Host and participant keep separate layouts: people, chat, Q&A, polls and resources each sit in a drawer so the stage never shrinks.',
     metaFa: 'حالت کلاس · وبینار · جلسه',
     metaEn: 'Class · webinar · meeting modes',
@@ -144,17 +144,17 @@ const CLASS_STEPS = [
     no: '03',
     titleFa: 'تخته سفید مشترک، تا ۱۰ صفحه',
     titleEn: 'A shared board, ten pages deep',
-    bodyFa: 'قلم و هایلایت بزن، شکل و فلش بکش، با لیزر نشون بده و متن فارسی یا انگلیسی بنویس. صفحه‌ها پشت سر هم میان، هر کس جدا اجازه نوشتن داره و آخرش می‌تونی PNG بگیری.',
+    bodyFa: 'قلم و هایلایت بزن، شکل و فلش بکش، با لیزر یه نقطه رو نشون بده و فارسی یا انگلیسی بنویس. هر کس جدا اجازه‌ی نوشتن داره و آخر جلسه می‌تونی از تخته PNG بگیری.',
     bodyEn: 'Pen, highlighter, shapes, arrows, laser, and RTL or LTR text. Pages run in sequence, drawing rights are per person, and the board exports to PNG.',
-    metaFa: 'اجازه نوشتن نفر به نفر',
+    metaFa: 'اجازه‌ی نوشتن، نفر به نفر',
     metaEn: 'Per-person drawing rights',
   },
   {
     anchor: 'materials',
     no: '04',
-    titleFa: 'جزوه و اسلاید رو صحنه بذار',
+    titleFa: 'جزوه و اسلایدت رو بیار وسط صحنه',
     titleEn: 'Slides and handouts on the stage',
-    bodyFa: 'PDF یا عکس رو میذاری زیر تخته. دسترسی به فایل با لینک موقته و امنه. میزبان خودش تصمیم می‌گیره دانلودش باز باشه یا نه.',
+    bodyFa: 'PDF یا عکس رو زیر تخته می‌ذاری و روش می‌نویسی. لینک فایل موقتیه و امنه، و خودت تصمیم می‌گیری دانلودش برای بقیه باز باشه یا نه.',
     bodyEn: 'Put a PDF or image under the board. File access uses short-lived signed links, and the host decides whether download is open.',
     metaFa: 'لینک امن و موقت',
     metaEn: 'Signed, expiring links',
@@ -162,9 +162,9 @@ const CLASS_STEPS = [
   {
     anchor: 'attendance',
     no: '05',
-    titleFa: 'حضور و غیاب و گروه‌بندی',
+    titleFa: 'حضور و غیاب و اتاق‌های گروهی',
     titleEn: 'Attendance, breakouts and the archive',
-    bodyFa: 'ورود و خروج هرکس با ساعت سرور ثبت می‌شه و اگه کسی قطع و وصل شد، اونم می‌بینی. اگه لازم شد دستی اصلاحش کنی، باید دلیلشم بنویسی. اتاق‌های گروهی هم از همین میز اداره می‌شن.',
+    bodyFa: 'ورود و خروج هر نفر با ساعت سرور ثبت می‌شه و اگه کسی وسط کلاس قطع و وصل شد، اونم می‌بینی. اگه خواستی دستی اصلاحش کنی، باید دلیلش رو هم بنویسی. اتاق‌های گروهی هم از همین میز اداره می‌شن.',
     bodyEn: 'Every join and leave is server-stamped, reconnects are counted, and manual corrections require a reason. Breakout rooms are managed from the same desk.',
     metaFa: 'خروجی CSV و XLSX',
     metaEn: 'CSV and XLSX export',
@@ -395,7 +395,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
       const d = await resp.json();
       if (!resp.ok) {
         setPromoSummary(null);
-        setPromoMsg(d.error || (isFa ? 'کد تخفیف معتبر نیست.' : 'Invalid coupon code.'));
+        setPromoMsg(d.error || (isFa ? 'این کد تخفیف معتبر نیست؛ یه بار دیگه بررسیش کن.' : 'Invalid coupon code.'));
         return;
       }
       setPromoSummary({
@@ -407,12 +407,12 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
       if (d.couponCode) {
         setPromoMsg(
           isFa
-            ? `کد ${d.couponCode} اعمال شد (${formatToman(d.discountToman, locale)} تخفیف).`
+            ? `کد ${d.couponCode} نشست! ${formatToman(d.discountToman, locale)} تخفیف گرفتی.`
             : `Coupon ${d.couponCode} applied.`,
         );
       }
     } catch {
-      setPromoMsg(isFa ? 'بررسی کد تخفیف ناموفق بود.' : 'Coupon check failed.');
+      setPromoMsg(isFa ? 'کد تخفیف چک نشد. دوباره امتحان کن.' : 'Coupon check failed.');
     }
   };
 
@@ -481,7 +481,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
       const d = await resp.json();
       if (!resp.ok) throw new Error(d.error || 'Verification failed');
       if (outcome === 'failed' || d.registration?.paymentStatus === 'failed') {
-        setCheckoutError(isFa ? 'پرداخت در درگاه ناموفق بود. دوباره تلاش کنید.' : 'Gateway payment failed.');
+        setCheckoutError(isFa ? 'پرداخت انجام نشد. نگران نباش، پولی کم نشده؛ دوباره امتحان کن.' : 'Gateway payment failed.');
         return;
       }
       setIssuedPass((prev) =>
@@ -518,7 +518,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
       const resp = await fetch(`/api/public/tickets/${encodeURIComponent(code)}`);
       const d = await resp.json();
       if (!resp.ok || !d.ticketPass) {
-        setLookupError(d.error || (isFa ? 'بلیطی با این کد پیدا نشد.' : 'No ticket found for that code.'));
+        setLookupError(d.error || (isFa ? 'بلیطی با این کد پیدا نکردم. کد رو دوباره چک کن.' : 'No ticket found for that code.'));
         return;
       }
       setCheckoutWebinar(null);
@@ -531,7 +531,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
       });
       setCheckoutStep('ticket');
     } catch {
-      setLookupError(isFa ? 'بررسی بلیط با خطا مواجه شد.' : 'Unable to look up the ticket.');
+      setLookupError(isFa ? 'الان نتونستم بلیطت رو پیدا کنم. چند لحظه بعد دوباره بزن.' : 'Unable to look up the ticket.');
     } finally {
       setLookingUp(false);
     }
@@ -561,7 +561,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
         delete next[articleId];
         return next;
       });
-      setFeedbackError(isFa ? 'نظر شما ثبت نشد. دوباره تلاش کنید.' : 'Your vote was not saved. Try again.');
+      setFeedbackError(isFa ? 'نظرت ثبت نشد. دوباره امتحان کن.' : 'Your vote was not saved. Try again.');
     }
   };
 
@@ -599,11 +599,11 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
         >
           <motion.p variants={fadeUp} className="hl-meta">{isFa ? 'کلاس آنلاین' : 'Online classes'}</motion.p>
           <motion.h1 variants={fadeUp} className="hl-display mt-3">
-            {isFa ? 'یه کلاس زنده، از چک کردن میکروفون تا گزارش حضور' : 'One live class, from mic check to attendance'}
+            {isFa ? 'از «میکروفونت میاد؟» تا گزارش حضور؛ یه کلاس زنده از اول تا آخر' : 'One live class, from mic check to attendance'}
           </motion.h1>
           <motion.p variants={fadeUp} className="hl-lead mt-5">
             {isFa
-              ? 'پنج مرحله‌ای که هر جلسه ازشون رد می‌شه؛ دقیقاً همون چیزی که تو برنامه هست، بدون حرف اضافه.'
+              ? 'پنج قدمی که هر جلسه ازشون رد می‌شه. دقیقاً همون چیزی که تو برنامه می‌بینی، بدون تعارف و بدون حرف اضافه.'
               : 'The five stages every session passes through, described as the product actually behaves.'}
           </motion.p>
         </motion.header>
@@ -611,8 +611,8 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
         <div className="mt-10 sm:mt-14 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12">
           <aside className="lg:col-span-3">
             <div className="lg:sticky lg:top-28">
-              <p className="hl-meta mb-2">{isFa ? 'مسیر جلسه' : 'Session path'}</p>
-              <nav aria-label={isFa ? 'مراحل جلسه' : 'Session stages'}>
+              <p className="hl-meta mb-2">{isFa ? 'قدم‌به‌قدم' : 'Session path'}</p>
+              <nav aria-label={isFa ? 'ببین کلاس چطوره' : 'Session stages'}>
                 {CLASS_STEPS.map((step) => (
                   <a
                     key={step.anchor}
@@ -669,7 +669,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
                         />
                         <img
                           src="/assets/images/usecase_online_class-1200.jpg"
-                          alt={isFa ? 'مدرس داره با قلم روی صفحه‌ی نمایش درس می‌ده' : 'Instructor teaching with a pen display'}
+                          alt={isFa ? 'مدرس با قلم دیجیتال روی صفحه درس می‌ده' : 'Instructor teaching with a pen display'}
                           width={1200}
                           height={896}
                           loading="lazy"
@@ -678,7 +678,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
                       </picture>
                     </div>
                     <figcaption className="hl-meta">
-                      {isFa ? 'یه کلاس زنده تو VornRoom' : 'A live class running in VornRoom'}
+                      {isFa ? 'یه کلاس زنده، وسط VornRoom' : 'A live class running in VornRoom'}
                     </figcaption>
                   </motion.figure>
                 )}
@@ -688,7 +688,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
             <section className="border-t border-[var(--color-rule-strong)] pt-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
               <p className="hl-body max-w-[30rem]">
                 {isFa
-                  ? 'اگه آموزشگاه داری، هر نفر نقش و اجازه‌ی خودش رو داره و همه‌چی تو همون فضای آموزشگاه می‌مونه.'
+                  ? 'آموزشگاه داری؟ هر نفر نقش و اجازه‌ی خودش رو داره و همه‌چی تو فضای خود آموزشگاه می‌مونه؛ قاطی نمی‌شه.'
                   : 'On an institute plan every attendee carries their own role and permissions, and everything stays inside that workspace.'}
               </p>
               <div className="flex flex-wrap gap-2.5">
@@ -719,15 +719,15 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
         <header className="max-w-[46rem]">
           <p className="hl-meta">{isFa ? 'بلیط‌فروشی به تومان' : 'Ticketing in Toman'}</p>
           <h1 className="hl-display mt-3">
-            {isFa ? 'میز بلیط: جلسه رو انتخاب کن، بلیطت رو بگیر' : 'The ticket desk: pick a session, take a pass'}
+            {isFa ? 'جلسه‌ی دلخواهت رو پیدا کن، بلیطت رو بگیر' : 'The ticket desk: pick a session, take a pass'}
           </h1>
           <p className="hl-lead mt-5">
             {isFa
-              ? 'بلیط رایگان یا پولی به تومان، کد تخفیف، و یه کد ورود اختصاصی که هر وقت خواستی باهاش برگردی تو اتاق.'
+              ? 'بلیط رایگان یا پولی، به تومان، با کد تخفیف. آخرش هم یه کد ورود مخصوص خودت می‌گیری که هر وقت خواستی باهاش برمی‌گردی تو اتاق.'
               : 'Free or Toman-priced tiers, promo codes, and one pass code you can use to return to the room later.'}
           </p>
           <button type="button" onClick={startAction} className="hl-btn mt-6">
-            {isFa ? 'خودت وبینار بساز و بلیط بفروش' : 'Host and sell tickets'}
+            {isFa ? 'وبینار خودت رو بساز و بلیط بفروش' : 'Host and sell tickets'}
             <DirArrow className="w-4 h-4" aria-hidden="true" />
           </button>
         </header>
@@ -738,7 +738,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
               <h2 className="hl-title">{isFa ? 'بلیطت رو پیدا کن' : 'Find your pass'}</h2>
               <p className="hl-body">
                 {isFa
-                  ? 'کد بلیط رو از ایمیل یا پیامکت بردار و اینجا بزن.'
+                  ? 'کد بلیطت رو از ایمیل یا پیامکت بردار و همین‌جا بزن.'
                   : 'Enter the ticket code from your email or message.'}
               </p>
               <label className="block">
@@ -753,7 +753,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
                 />
               </label>
               <button type="submit" disabled={lookingUp} className="hl-btn w-full">
-                {lookingUp ? (isFa ? 'یه لحظه…' : 'Checking…') : isFa ? 'نشونم بده' : 'Show my pass'}
+                {lookingUp ? (isFa ? 'یه لحظه صبر کن…' : 'Checking…') : isFa ? 'بلیطم رو نشون بده' : 'Show my pass'}
               </button>
               {lookupError && (
                 <p className="text-xs" style={{ color: 'var(--color-negative)' }} role="alert">
@@ -763,14 +763,14 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
             </form>
 
             <div className="space-y-2 border-t border-[var(--color-rule)] pt-4">
-              <h2 className="hl-meta">{isFa ? 'چند نکته' : 'Desk notes'}</h2>
+              <h2 className="hl-meta">{isFa ? 'چند تا نکته‌ی کوچیک' : 'Desk notes'}</h2>
               <ul className="space-y-2 text-[0.8125rem] leading-relaxed text-[var(--color-muted)]">
-                <li>{isFa ? 'قیمت‌ها به تومانه و مالیات مخفی نداره.' : 'Prices are in Toman with no hidden tax.'}</li>
+                <li>{isFa ? 'قیمت‌ها به تومانه و هزینه‌ی مخفی نداره.' : 'Prices are in Toman with no hidden tax.'}</li>
                 <li>{isFa ? 'ظرفیت هر نوع بلیط جدا حساب می‌شه.' : 'Each tier has its own seat count.'}</li>
-                <li>{isFa ? 'درگاه پرداخت این نسخه هنوز آزمایشیه.' : 'The payment gateway is in sandbox mode here.'}</li>
+                <li>{isFa ? 'درگاه پرداخت این نسخه هنوز آزمایشیه؛ پول واقعی ردوبدل نمی‌شه.' : 'The payment gateway is in sandbox mode here.'}</li>
                 <li>
                   {isFa
-                    ? 'بعد از پرداخت، کد ورودت همون‌جا صادر می‌شه.'
+                    ? 'به‌محض پرداخت، کد ورودت همون‌جا صادر می‌شه.'
                     : 'The pass code is issued on the same screen after payment.'}
                 </li>
               </ul>
@@ -803,19 +803,19 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
               <div className="border-t border-[var(--color-rule)] py-10 space-y-4">
                 <p className="hl-body">
                   {isFa
-                    ? 'لیست جلسه‌ها بارگذاری نشد. اینترنتت رو چک کن و دوباره امتحان کن.'
+                    ? 'لیست جلسه‌ها بالا نیومد. اینترنتت رو چک کن و دوباره امتحان کن.'
                     : 'The session list did not load. Check the connection and try again.'}
                 </p>
                 <button type="button" onClick={() => void loadWebinars()} className="hl-btn-quiet">
-                  {isFa ? 'دوباره امتحان کن' : 'Try again'}
+                  {isFa ? 'یه بار دیگه امتحان کن' : 'Try again'}
                 </button>
               </div>
             ) : webinars.length === 0 ? (
               <div className="border-t border-[var(--color-rule)] py-10 space-y-4">
-                <h3 className="hl-title">{isFa ? 'هنوز جلسه‌ی عمومی‌ای نیست' : 'No public sessions just now'}</h3>
+                <h3 className="hl-title">{isFa ? 'فعلاً جلسه‌ی عمومی‌ای نداریم' : 'No public sessions just now'}</h3>
                 <p className="hl-body max-w-[34rem]">
                   {isFa
-                    ? 'مدرس‌ها و آموزشگاه‌ها از داشبورد یه جلسه می‌سازن و «ثبت‌نام عمومی و فروش بلیط» رو روشن می‌کنن. همون لحظه اینجا نشون داده می‌شه.'
+                    ? 'مدرس‌ها و آموزشگاه‌ها از داشبورد یه جلسه می‌سازن و «ثبت‌نام عمومی و فروش بلیط» رو روشن می‌کنن؛ همون لحظه جلسه همین‌جا ظاهر می‌شه.'
                     : 'Instructors create a session from their dashboard and turn on public registration and ticketing; it appears here immediately.'}
                 </p>
                 <button type="button" onClick={startAction} className="hl-btn">
@@ -864,7 +864,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
                           <span className="inline-flex items-center gap-1.5">
                             <Users className="w-3.5 h-3.5" aria-hidden="true" />
                             <span className="hl-num">
-                              {formatNumber(w.registeredCount, locale)} {isFa ? 'نفر ثبت‌نام کرده' : 'registered'}
+                              {formatNumber(w.registeredCount, locale)} {isFa ? 'نفر ثبت‌نام کردن' : 'registered'}
                             </span>
                           </span>
                           {w.tickets.length > 0 && (
@@ -891,10 +891,10 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
                         >
                             {w.tickets.length === 0
                               ? isFa
-                                ? 'هنوز بلیطی نیست'
+                                ? 'بلیط‌ها تموم شد'
                                 : 'No tickets yet'
                               : isFa
-                                ? 'بلیطم رو بگیر'
+                                ? 'بلیطم رو بگیرم'
                                 : 'Get a ticket'}
                         </button>
                       </div>
@@ -906,18 +906,18 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
 
             <div className="mt-10 border-t border-[var(--color-rule-strong)] pt-5 grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-6">
               <div>
-                <h3 className="hl-title">{isFa ? 'پرسش و پاسخ و نظرسنجی' : 'Moderated Q&A and live polls'}</h3>
+                <h3 className="hl-title">{isFa ? 'پرسش و پاسخ و نظرسنجی زنده' : 'Moderated Q&A and live polls'}</h3>
                 <p className="hl-body mt-1.5">
                   {isFa
-                    ? 'سوال با نام یا بی‌نام فرستاده می‌شود، میزبان آن را تأیید می‌کند و نتیجه نظرسنجی زنده به‌روز می‌شود.'
+                    ? 'سؤالت رو با اسم یا ناشناس می‌فرستی، میزبان تأییدش می‌کنه و نتیجه‌ی نظرسنجی لحظه‌به‌لحظه عوض می‌شه.'
                     : 'Questions go in named or anonymous, the host approves them, and poll results update live.'}
                 </p>
               </div>
               <div>
-                <h3 className="hl-title">{isFa ? 'تغییر قالب و اتاق‌های گروهی' : 'Mode switching and breakouts'}</h3>
+                <h3 className="hl-title">{isFa ? 'عوض کردن قالب و اتاق‌های گروهی' : 'Mode switching and breakouts'}</h3>
                 <p className="hl-body mt-1.5">
                   {isFa
-                    ? 'قالب جلسه را وسط کار عوض کنید، افراد را به اتاق‌های گروهی بفرستید و هر وقت خواستید برگردانید.'
+                    ? 'وسط جلسه قالب رو عوض کن، بچه‌ها رو بفرست تو اتاق‌های گروهی و هر وقت خواستی برشون گردون.'
                     : 'Switch the session template mid-run, split people into breakouts, and pull them back whenever you want.'}
                 </p>
               </div>
@@ -1013,7 +1013,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
                   {checkoutStep === 'details' && checkoutWebinar && (
                     <form onSubmit={submitWebinarRegistration} className="space-y-5">
                       <fieldset className="space-y-2">
-                        <legend className="hl-meta mb-1">{isFa ? 'نوع بلیط' : 'Ticket tier'}</legend>
+                        <legend className="hl-meta mb-1">{isFa ? 'کدوم بلیط؟' : 'Ticket tier'}</legend>
                         {checkoutWebinar.tickets.map((tk) => {
                           const selected = tk.id === selectedTicketId;
                           const soldOut =
@@ -1052,9 +1052,9 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
                                   <span className="block text-[0.625rem] text-[var(--color-muted)] hl-num">
                                     {soldOut
                                       ? isFa
-                                        ? 'تکمیل'
+                                        ? 'پُر شد'
                                         : 'Sold out'
-                                      : `${formatNumber(tk.remainingSeats, locale)} ${isFa ? 'باقی‌مانده' : 'left'}`}
+                                      : `${formatNumber(tk.remainingSeats, locale)} ${isFa ? 'جای خالی' : 'left'}`}
                                   </span>
                                 )}
                               </span>
@@ -1065,7 +1065,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <label className="block">
-                          <span className="hl-meta">{isFa ? 'نام و نام خانوادگی' : 'Full name'}</span>
+                          <span className="hl-meta">{isFa ? 'اسم و فامیلی' : 'Full name'}</span>
                           <input
                             required
                             value={regName}
@@ -1085,7 +1085,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
                           />
                         </label>
                         <label className="block">
-                          <span className="hl-meta">{isFa ? 'ایمیل (اختیاری)' : 'Email (optional)'}</span>
+                          <span className="hl-meta">{isFa ? 'ایمیل (اگه خواستی)' : 'Email (optional)'}</span>
                           <input
                             type="email"
                             dir="ltr"
@@ -1096,7 +1096,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
                         </label>
                         <div className="grid grid-cols-[1fr_4rem] gap-2">
                           <label className="block">
-                            <span className="hl-meta">{isFa ? 'آموزشگاه / شرکت' : 'Institute / org'}</span>
+                            <span className="hl-meta">{isFa ? 'آموزشگاه یا شرکت' : 'Institute / org'}</span>
                             <input
                               value={regOrgName}
                               onChange={(e) => setRegOrgName(e.target.value)}
@@ -1155,7 +1155,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
                           </div>
                         )}
                         <div className="flex justify-between gap-4 pt-1.5 border-t border-[var(--color-rule)] font-bold">
-                          <dt>{isFa ? 'باید بدی' : 'Due'}</dt>
+                          <dt>{isFa ? 'مبلغ قابل پرداخت' : 'Due'}</dt>
                           <dd className="hl-num">{formatToman(effectiveTotal, locale)}</dd>
                         </div>
                       </dl>
@@ -1163,14 +1163,14 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
                       <button type="submit" disabled={checkoutSubmitting} className="hl-btn w-full">
                         {checkoutSubmitting
                           ? isFa
-                            ? 'دارم ثبت می‌کنم…'
+                            ? 'یه لحظه، دارم ثبت می‌کنم…'
                             : 'Processing…'
                           : effectiveTotal === 0
                             ? isFa
-                              ? 'ثبت‌نام رایگان و گرفتن بلیط'
+                              ? 'ثبت‌نام رایگان، بلیط رو بده'
                               : 'Complete free registration'
                             : isFa
-                              ? 'برو به درگاه پرداخت'
+                              ? 'بریم سراغ پرداخت'
                               : 'Continue to the gateway'}
                       </button>
                     </form>
@@ -1194,7 +1194,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
                           onClick={() => void verifyWebinarGateway('verified')}
                           className="hl-btn"
                         >
-                          {isFa ? 'پرداخت موفق' : 'Simulate success'}
+                          {isFa ? 'پرداخت موفق بود' : 'Simulate success'}
                         </button>
                         <button
                           type="button"
@@ -1203,7 +1203,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
                           className="hl-btn-quiet"
                           style={{ color: 'var(--color-negative)', borderColor: 'var(--color-negative)' }}
                         >
-                          {isFa ? 'پرداخت ناموفق' : 'Simulate failure'}
+                          {isFa ? 'پرداخت نشد' : 'Simulate failure'}
                         </button>
                       </div>
                     </div>
@@ -1214,7 +1214,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
                       <div className="flex items-center gap-2" style={{ color: 'var(--color-positive)' }}>
                         <CheckCircle2 className="w-5 h-5" aria-hidden="true" />
                         <span className="text-sm font-bold">
-                          {isFa ? 'بلیط شما صادر شد' : 'Your pass is issued'}
+                          {isFa ? 'بلیطت آماده‌ست!' : 'Your pass is issued'}
                         </span>
                       </div>
 
@@ -1239,13 +1239,13 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
                           ) : (
                             <Copy className="w-3.5 h-3.5" aria-hidden="true" />
                           )}
-                          <span>{copiedCode ? (isFa ? 'کپی شد' : 'Copied') : isFa ? 'کپی' : 'Copy'}</span>
+                          <span>{copiedCode ? (isFa ? 'کپی شد ✓' : 'Copied') : isFa ? 'کپی' : 'Copy'}</span>
                         </button>
                       </div>
 
                       <dl className="grid grid-cols-2 gap-3 text-[0.8125rem]">
                         <div>
-                          <dt className="hl-meta">{isFa ? 'نام' : 'Name'}</dt>
+                          <dt className="hl-meta">{isFa ? 'اسم' : 'Name'}</dt>
                           <dd className="font-semibold truncate">{issuedPass.registration.fullName}</dd>
                         </div>
                         <div>
@@ -1285,12 +1285,12 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
                           className="hl-btn w-full"
                         >
                           <Video className="w-4 h-4" aria-hidden="true" />
-                          <span>{isFa ? 'ورود به اتاق وبینار' : 'Enter the live room'}</span>
+                          <span>{isFa ? 'برو تو اتاق وبینار' : 'Enter the live room'}</span>
                         </button>
                       )}
                       <p className="hl-note">
                         {isFa
-                          ? 'این کد را نگه دارید؛ برای ورود دوباره و پیگیری بلیط به آن نیاز دارید.'
+                          ? 'این کد رو یه جا نگه دار؛ برای ورود دوباره و پیگیری بلیطت لازمش داری.'
                           : 'Keep this code — you need it to re-enter and to look the pass up again.'}
                       </p>
                     </div>
@@ -1361,7 +1361,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
         <header className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-12 items-end">
           <div className="lg:col-span-7">
             <p className="hl-meta">{isFa ? 'تعرفه‌ها' : 'Pricing'}</p>
-            <h1 className="hl-display mt-3">{isFa ? 'قیمت‌ها به تومان، بدون ستاره و پاورقی' : 'Prices in Toman, with nothing in the small print'}</h1>
+            <h1 className="hl-display mt-3">{isFa ? 'قیمت‌ها به تومان؛ بدون ستاره، بدون پاورقی' : 'Prices in Toman, with nothing in the small print'}</h1>
           </div>
           <div className="lg:col-span-5 space-y-3">
             <p className="hl-body">{t.capacityLimitNote}</p>
@@ -1391,15 +1391,15 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
           </div>
         ) : plansError ? (
           <div className="mt-10 border-t border-[var(--color-rule-strong)] pt-6 space-y-4">
-            <h2 className="hl-title">{isFa ? 'تعرفه‌ها بارگذاری نشد' : 'Pricing did not load'}</h2>
+            <h2 className="hl-title">{isFa ? 'تعرفه‌ها بالا نیومد' : 'Pricing did not load'}</h2>
             <p className="hl-body max-w-[34rem]">
               {isFa
-                ? 'اتصال شبکه را بررسی کنید. اگر تکرار شد، از راهنما یا فرم تماس استفاده کنید.'
+                ? 'اینترنتت رو چک کن و دوباره بزن. اگه باز هم نشد، از راهنما یا فرم تماس بهمون خبر بده.'
                 : 'Check the network. If it keeps happening, use the help center or the contact form.'}
             </p>
             <div className="flex flex-wrap gap-2.5">
               <button type="button" onClick={() => void loadPlans()} className="hl-btn">
-                {isFa ? 'تلاش دوباره' : 'Try again'}
+                {isFa ? 'یه بار دیگه' : 'Try again'}
               </button>
               <button type="button" onClick={() => navigate('/help')} className="hl-btn-quiet">
                 {t.navHelp}
@@ -1408,14 +1408,14 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
           </div>
         ) : plans.length === 0 ? (
           <div className="mt-10 border-t border-[var(--color-rule-strong)] pt-6 space-y-4">
-            <h2 className="hl-title">{isFa ? 'هنوز پلنی ثبت نشده' : 'No plans published yet'}</h2>
+            <h2 className="hl-title">{isFa ? 'هنوز پلنی منتشر نشده' : 'No plans published yet'}</h2>
             <p className="hl-body max-w-[34rem]">
               {isFa
-                ? 'پلن‌های پیش‌فرض در اولین درخواست ساخته می‌شوند. چند لحظه بعد دوباره تلاش کنید.'
+                ? 'پلن‌های پیش‌فرض با اولین درخواست ساخته می‌شن. چند لحظه دیگه دوباره سر بزن.'
                 : 'Baseline plans are created on the first request. Try again in a moment.'}
             </p>
             <button type="button" onClick={() => void loadPlans()} className="hl-btn-quiet">
-              {isFa ? 'بارگذاری دوباره' : 'Reload'}
+              {isFa ? 'دوباره بارگذاری کن' : 'Reload'}
             </button>
           </div>
         ) : (
@@ -1463,7 +1463,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
                     {plans.map((plan) => (
                       <td key={plan.id} className="p-4 align-top">
                         <button type="button" onClick={startAction} className="hl-btn w-full">
-                          {plan.monthlyToman === 0 ? t.startFree : isFa ? 'انتخاب پلن' : 'Select plan'}
+                          {plan.monthlyToman === 0 ? t.startFree : isFa ? 'این پلن رو می‌خوام' : 'Select plan'}
                         </button>
                       </td>
                     ))}
@@ -1490,7 +1490,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
                     ))}
                   </dl>
                   <button type="button" onClick={startAction} className="hl-btn w-full">
-                    {plan.monthlyToman === 0 ? t.startFree : isFa ? 'انتخاب پلن' : 'Select plan'}
+                    {plan.monthlyToman === 0 ? t.startFree : isFa ? 'این پلن رو می‌خوام' : 'Select plan'}
                   </button>
                 </section>
               ))}
@@ -1521,10 +1521,10 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
       <div className="hl-page py-10 sm:py-14">
         <header className="max-w-[46rem]">
           <p className="hl-meta">{isFa ? 'راهنمای محصول' : 'Product guide'}</p>
-          <h1 className="hl-display mt-3">{isFa ? 'راهنما، قدم به قدم' : 'The help index'}</h1>
+          <h1 className="hl-display mt-3">{isFa ? 'راهنما؛ ساده و قدم‌به‌قدم' : 'The help index'}</h1>
           <p className="hl-lead mt-5">
             {isFa
-              ? 'هر مورد یه کار واقعی تو برنامه رو توضیح می‌ده. جستجو کن یا از فهرست دسته‌ها یکی رو انتخاب کن.'
+              ? 'هر مورد یه کار واقعی تو برنامه رو توضیح می‌ده. یه کلمه جستجو کن یا از دسته‌ها یکی رو انتخاب کن.'
               : 'Each entry describes one real behaviour of the product. Search, or pick from the index.'}
           </p>
         </header>
@@ -1540,7 +1540,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
               type="search"
               value={helpQuery}
               onChange={(e) => setHelpQuery(e.target.value)}
-              placeholder={isFa ? 'مثلاً: تخته سفید، حضور، امنیت' : 'e.g. whiteboard, attendance, privacy'}
+              placeholder={isFa ? 'مثلاً: تخته سفید، حضور و غیاب، امنیت' : 'e.g. whiteboard, attendance, privacy'}
               className="hl-field hl-field-search"
             />
           </label>
@@ -1578,9 +1578,9 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
 
           <div className="lg:col-span-9">
             <div className="flex items-baseline justify-between gap-4 border-b border-[var(--color-rule-strong)] pb-2">
-              <h2 className="hl-headline">{isFa ? 'مدخل‌ها' : 'Entries'}</h2>
+              <h2 className="hl-headline">{isFa ? 'مطالب راهنما' : 'Entries'}</h2>
               <span className="hl-meta">
-                {formatNumber(filtered.length, locale)} {isFa ? 'مدخل' : 'entries'}
+                {formatNumber(filtered.length, locale)} {isFa ? 'مطلب' : 'entries'}
               </span>
             </div>
 
@@ -1594,7 +1594,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
               <div className="border-t border-[var(--color-rule)] py-8 space-y-3">
                 <p className="hl-body">
                   {isFa
-                    ? 'برای این جستجو چیزی پیدا نشد. یه عبارت کوتاه‌تر امتحان کن یا از فرم تماس استفاده کن.'
+                    ? 'چیزی پیدا نشد. یه کلمه‌ی کوتاه‌تر امتحان کن یا از فرم تماس بپرس، خوشحال می‌شیم کمک کنیم.'
                     : 'No entry matches that search. Try a shorter phrase, or use the contact form.'}
                 </p>
                 <div className="flex flex-wrap gap-2.5">
@@ -1633,11 +1633,11 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
                         {sent ? (
                           <p className="text-xs" style={{ color: 'var(--color-positive)' }}>
                             <Check className="w-3.5 h-3.5 inline align-[-2px] me-1" aria-hidden="true" />
-                            {isFa ? 'ثبت شد' : 'Recorded'}
+                            {isFa ? 'ممنون، ثبت شد' : 'Recorded'}
                           </p>
                         ) : (
                           <>
-                            <p className="hl-meta mb-1">{isFa ? 'مفید بود؟' : 'Was this useful?'}</p>
+                            <p className="hl-meta mb-1">{isFa ? 'به دردت خورد؟' : 'Was this useful?'}</p>
                             <div className="inline-flex gap-1.5">
                               <button
                                 type="button"
@@ -1660,7 +1660,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
                         )}
                         {total > 0 && (
                           <p className="hl-meta mt-2 sm:text-end">
-                            {formatNumber(total, locale)} {isFa ? 'نظر ثبت‌شده' : 'votes'}
+                            {formatNumber(total, locale)} {isFa ? 'نظر' : 'votes'}
                           </p>
                         )}
                       </div>
@@ -1691,21 +1691,21 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
             <div className="space-y-4 hl-body">
               <p>
                 {isFa
-                  ? 'VornRoom برای آموزشگاه‌هاییه که کلاس، وبینار و جلسه‌ی تیمی رو تو یه ابزار می‌خوان: ورود ساده، تخته سفید مشترک و گزارشی که بشه روش حساب کرد.'
+                  ? 'VornRoom برای آموزشگاه‌هاییه که می‌خوان کلاس، وبینار و جلسه‌ی تیمی رو تو یه ابزار داشته باشن: ورود ساده، تخته سفید مشترک و گزارشی که واقعاً بشه بهش تکیه کرد.'
                   : 'VornRoom is built for institutes that want classes, webinars and team meetings in one tool: simple entry, a shared whiteboard, and a report you can rely on.'}
               </p>
               <p>
                 {isFa
-                  ? 'هر آموزشگاه فضای خودش رو داره. نقش‌ها و دسترسی‌ها همون‌جا تعریف می‌شن و کار یه سازمان به سازمان دیگه نمی‌رسه.'
+                  ? 'هر آموزشگاه فضای خودش رو داره. نقش‌ها و دسترسی‌ها همون‌جا تعریف می‌شن و اطلاعات یه سازمان هیچ‌وقت به سازمان دیگه نشت نمی‌کنه.'
                   : 'Each institute gets its own workspace. Roles and permissions live inside it, and one organization never sees another.'}
               </p>
               <p>
                 {isFa
-                  ? 'ضبط پنهانی نداریم. هوش مصنوعی فقط وقتی روشن می‌شه که میزبان صریحاً اجازه بده، و خروجی‌ش همیشه برچسب «تولیدشده با هوش مصنوعی» داره.'
+                  ? 'ضبط پنهونی نداریم. هوش مصنوعی فقط وقتی روشن می‌شه که میزبان صریحاً اجازه بده، و خروجی‌ش همیشه برچسب «ساخته‌شده با هوش مصنوعی» داره.'
                   : 'There is no silent recording. AI turns on only when the host says so explicitly, and its output always carries a machine-generated label.'}
               </p>
             </div>
-            <p className="hl-meta pt-2">{isFa ? 'تیم محصول VornRoom' : 'The VornRoom product team'}</p>
+            <p className="hl-meta pt-2">{isFa ? 'تیم VornRoom' : 'The VornRoom product team'}</p>
           </div>
 
           <aside className="lg:col-span-5 space-y-6">
@@ -1741,19 +1741,19 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
                 {
                   fa: 'هوش مصنوعی',
                   en: 'AI transcription',
-                  vFa: 'با اجازه‌ی صریح، قابل حذف',
+                  vFa: 'فقط با اجازه، و هر وقت خواستی پاکش کن',
                   vEn: 'Consent first, deletable',
                 },
                 {
                   fa: 'حضور و غیاب',
                   en: 'Attendance',
-                  vFa: 'با ساعت سرور، بدون ردیابی چهره',
+                  vFa: 'با ساعت سرور؛ بدون ردیابی چهره',
                   vEn: 'Server clock, no face tracking',
                 },
                 {
                   fa: 'داده‌ی سازمان',
                   en: 'Tenant data',
-                  vFa: 'برای هر آموزشگاه جدا',
+                  vFa: 'برای هر آموزشگاه، جدا و مستقل',
                   vEn: 'Isolated per workspace',
                 },
               ].map((row) => (
@@ -1768,21 +1768,21 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
 
         <div className="mt-12 sm:mt-16 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12">
           <div className="lg:col-span-5 space-y-3">
-            <h2 className="hl-headline">{isFa ? 'با ما حرف بزن' : 'Talk to us'}</h2>
+            <h2 className="hl-headline">{isFa ? 'باهامون حرف بزن' : 'Talk to us'}</h2>
             <p className="hl-body max-w-[30rem]">
               {isFa
-                ? 'درباره‌ی ظرفیت، مهاجرت از یه ابزار دیگه یا حساب آموزشگاه بنویس. روز کاری بعد جواب می‌دیم.'
+                ? 'درباره‌ی ظرفیت، رفتن از یه ابزار دیگه به VornRoom یا حساب آموزشگاهت بنویس. نهایتاً تا روز کاری بعد جواب می‌دیم.'
                 : 'Write about capacity, migrating from another tool, or institute billing; we reply on the next working day.'}
             </p>
             <p className="hl-meta">
-              {isFa ? 'فرم تماس · جواب روز کاری بعد' : 'Contact form · next working day'}
+              {isFa ? 'فرم تماس · جواب تا روز کاری بعد' : 'Contact form · next working day'}
             </p>
           </div>
 
           <form onSubmit={submitContact} className="lg:col-span-7 space-y-3">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <label className="block">
-                <span className="hl-meta">{isFa ? 'نام' : 'Name'}</span>
+                <span className="hl-meta">{isFa ? 'اسمت' : 'Name'}</span>
                 <input
                   required
                   value={contactState.name}
@@ -1803,7 +1803,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
               </label>
             </div>
             <label className="block">
-              <span className="hl-meta">{isFa ? 'آموزشگاه (اختیاری)' : 'Institute (optional)'}</span>
+              <span className="hl-meta">{isFa ? 'آموزشگاه (اگه داری)' : 'Institute (optional)'}</span>
               <input
                 value={contactState.organization}
                 onChange={(e) => setContactState({ ...contactState, organization: e.target.value })}
@@ -1811,7 +1811,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
               />
             </label>
             <label className="block">
-              <span className="hl-meta">{isFa ? 'پیام' : 'Message'}</span>
+              <span className="hl-meta">{isFa ? 'پیامت' : 'Message'}</span>
               <textarea
                 required
                 rows={5}
@@ -1830,12 +1830,12 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
               {contactStatus === 'sent' && (
                 <span className="text-sm inline-flex items-center gap-1.5" style={{ color: 'var(--color-positive)' }}>
                   <Check className="w-4 h-4" aria-hidden="true" />
-                  {isFa ? 'پیام ثبت شد.' : 'Message received.'}
+                  {isFa ? 'پیامت رسید. ممنون! به‌زودی جواب می‌دیم.' : 'Message received.'}
                 </span>
               )}
               {contactStatus === 'error' && (
                 <span className="text-sm" style={{ color: 'var(--color-negative)' }}>
-                  {isFa ? 'ارسال نشد؛ فیلدها رو چک کن.' : 'Not sent — check the fields.'}
+                  {isFa ? 'نرفت؛ یه نگاه به فیلدها بنداز و دوباره بفرست.' : 'Not sent — check the fields.'}
                 </span>
               )}
             </div>
@@ -1871,11 +1871,11 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
           className="lg:col-span-8"
         >
           <motion.h1 variants={fadeUp} className="hl-display">
-            {isFa ? 'کلاس و وبینار زنده، بدون دردسر' : 'Live classes and webinars, without the tool noise'}
+            {isFa ? 'کلاس و وبینار زنده، بدون سردرد' : 'Live classes and webinars, without the tool noise'}
           </motion.h1>
           <motion.p variants={fadeUp} className="hl-lead mt-5">
             {isFa
-              ? 'اتاق رو بساز، لینکش رو بفرست، روی تخته سفید درس بده و آخر جلسه گزارش حضور بگیر. همه‌چی تو یه صفحه‌ست و قیمتش به تومانه.'
+              ? 'اتاق رو بساز، لینکش رو بفرست، روی تخته سفید درس بده و آخر جلسه گزارش حضور بگیر. همه‌چی تو یه صفحه‌ست و قیمتش هم به تومانه.'
               : 'Open a room, send the link, teach on the shared board, and leave with an attendance report — one page, priced in Toman.'}
           </motion.p>
           <motion.div variants={fadeUp} className="flex flex-wrap items-center gap-3 mt-7">
@@ -1885,7 +1885,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
             </button>
             <button type="button" onClick={() => navigate('/webinars')} className="hl-btn-quiet">
               <Ticket className="w-4 h-4 text-[var(--color-accent)]" aria-hidden="true" />
-              <span>{isFa ? 'ببین چی برگزار می‌شه' : 'See open sessions'}</span>
+              <span>{isFa ? 'ببین چه جلسه‌هایی داریم' : 'See open sessions'}</span>
             </button>
           </motion.div>
         </motion.div>
@@ -1959,10 +1959,10 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
             transition={{ duration: 0.5 }}
             className="lg:col-span-4"
           >
-            <h2 className="hl-headline">{isFa ? 'توی اتاق چی داریم؟' : 'What is inside the room'}</h2>
+            <h2 className="hl-headline">{isFa ? 'تو اتاق چی داریم؟' : 'What is inside the room'}</h2>
             <p className="hl-body mt-3 max-w-[22rem]">
               {isFa
-                ? 'چهار تا کار اصلی، هر کدوم با یه رفتار مشخص. لیست بلند امکانات نداریم.'
+                ? 'چهار تا کار اصلی، هر کدوم دقیق و بی‌ادا. لیست بلندبالای امکانات نداریم؛ فقط چیزایی که تو کلاس لازمت می‌شه.'
                 : 'Four things with concrete behaviour, rather than a long feature list.'}
             </p>
           </motion.div>
@@ -1973,31 +1973,31 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
                 {
                   no: '01',
                   icon: PenTool,
-                  fa: 'تخته سفید چند صفحه‌ای',
+                  fa: 'تخته سفید چندصفحه‌ای',
                   en: 'Multi-page whiteboard',
-                  dFa: 'قلم، شکل، فلش، لیزر و متن فارسی. هر کس جدا اجازه نوشتن داره و می‌تونی خروجی PNG بگیری.',
+                  dFa: 'قلم، شکل، فلش، لیزر و متن فارسی. هر کس جدا اجازه‌ی نوشتن داره و آخرش می‌تونی PNG بگیری.',
                   dEn: 'Pen, shapes, arrows, laser and RTL text; drawing rights per person, PNG export.',
                   path: '/classes',
-                  ctaFa: 'مراحل کلاس',
+                  ctaFa: 'ببین کلاس چطوره',
                   ctaEn: 'Class stages',
                 },
                 {
                   no: '02',
                   icon: Mic,
-                  fa: 'صدا تو اینترنت ضعیف',
+                  fa: 'صدا، حتی با اینترنت ضعیف',
                   en: 'Audio on a weak connection',
-                  dFa: 'قبل از ورود، میکروفونت رو چک کن. اگه نت کنده، با یه کلیک فقط صدا بفرست.',
+                  dFa: 'قبل از ورود میکروفونت رو چک کن. اگه نت کند بود، با یه کلیک فقط صدا بفرست.',
                   dEn: 'A mic check before joining, and one switch to audio-only.',
                   path: '/classes',
-                  ctaFa: 'تست دستگاه',
+                  ctaFa: 'دستگاهم رو تست کن',
                   ctaEn: 'Device check',
                 },
                 {
                   no: '03',
                   icon: ShieldCheck,
-                  fa: 'حضور و غیاب با ساعت سرور',
+                  fa: 'حضور و غیابِ دقیق، با ساعت سرور',
                   en: 'Attendance on the server clock',
-                  dFa: 'ورود و خروج هرکس با ساعت سرور ثبت می‌شه. اگه کسی وسط کار قطع و وصل شد هم می‌فهمیم. خروجیش CSV و XLSX هست.',
+                  dFa: 'ورود و خروج هر نفر با ساعت سرور ثبت می‌شه. اگه کسی وسط کلاس قطع و وصل شد هم می‌فهمیم. خروجی‌ش CSV و XLSX هست.',
                   dEn: 'Server-stamped joins and leaves, counted reconnects, CSV and XLSX export.',
                   path: '/classes',
                   ctaFa: 'گزارش حضور',
@@ -2006,12 +2006,12 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
                 {
                   no: '04',
                   icon: Ticket,
-                  fa: 'وبینار و بلیط به تومان',
+                  fa: 'وبینار و بلیط، به تومان',
                   en: 'Webinars and Toman tickets',
-                  dFa: 'بلیط رایگان یا پولی، ظرفیت جدا برای هر نوع بلیط، کد تخفیف و کد ورود مخصوص هر نفر.',
+                  dFa: 'بلیط رایگان یا پولی، ظرفیت جدا برای هر نوع بلیط، کد تخفیف و یه کد ورود مخصوص هر نفر.',
                   dEn: 'Free or paid tiers, seats per tier, promo codes, and one pass per attendee.',
                   path: '/webinars',
-                  ctaFa: 'میز بلیط',
+                  ctaFa: 'بریم سراغ بلیط‌ها',
                   ctaEn: 'Ticket desk',
                 },
               ].map((item, i) => {
@@ -2056,9 +2056,9 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
               key: 'classes',
               fa: 'برای مدرس‌ها',
               en: 'For instructors',
-              tFa: 'کلاس زنده با ابزار مدیریت',
+              tFa: 'کلاس زنده، با کنترل کامل دست خودت',
               tEn: 'A live class with moderation built in',
-              dFa: 'اتاق انتظار، بی‌صدا کردن همه، دست بالا بردن و اتاق‌های گروهی؛ همه از یه کشو.',
+              dFa: 'اتاق انتظار، بی‌صدا کردن همه، دست بالا بردن و اتاق‌های گروهی؛ همه از یه کشو دم دستت.',
               dEn: 'Waiting lobby, mute-all, raised hands and breakouts from one drawer.',
               path: '/classes',
               ctaFa: 'کلاس آنلاین',
@@ -2068,9 +2068,9 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
               key: 'webinars',
               fa: 'برای آموزشگاه‌ها',
               en: 'For institutes',
-              tFa: 'وبینار با ثبت‌نام عمومی',
+              tFa: 'وبینار با ثبت‌نام باز',
               tEn: 'A webinar that takes public registrations',
-              dFa: 'بلیط به تومان، کد تخفیف، لیست ثبت‌نام و خروجی‌اش برای حسابداری.',
+              dFa: 'بلیط به تومان، کد تخفیف، لیست ثبت‌نام و یه خروجی تمیز برای حسابداری.',
               dEn: 'Toman tiers, promo codes, a registration list and its export for accounts.',
               path: '/webinars',
               ctaFa: 'وبینار و بلیط',
@@ -2115,7 +2115,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
             </h2>
             <p className="hl-body mt-2">
               {isFa
-                ? 'با حسابت واردشو، یه اتاق بساز و لینکش رو بفرست. برای شروع، پلن رایگان کافیه.'
+                ? 'با حسابت وارد شو، یه اتاق بساز و لینکش رو بفرست. برای شروع، پلن رایگان کاملاً کافیه.'
                 : 'Sign in, create a room and send the link. The free plan is enough to start.'}
             </p>
           </div>

@@ -106,7 +106,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, defaultTab 
     e.preventDefault();
     resetMessages();
     if (!username.trim() || !password) {
-      setLocalError(isFa ? 'نام کاربری و رمز عبور الزامی هستند.' : 'Username and password are required.');
+      setLocalError(isFa ? 'نام کاربری و رمزت رو بنویس تا بتونیم ادامه بدیم.' : 'Username and password are required.');
       return;
     }
     setBusy(true);
@@ -136,11 +136,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, defaultTab 
     e.preventDefault();
     resetMessages();
     if (!regUsername.trim() || !regPassword || !regConfirm) {
-      setLocalError(isFa ? 'نام کاربری، رمز عبور و تکرار آن الزامی هستند.' : 'Username and password confirmation are required.');
+      setLocalError(isFa ? 'نام کاربری، رمز و تکرارش رو پر کن.' : 'Username and password confirmation are required.');
       return;
     }
     if (regPassword !== regConfirm) {
-      setLocalError(isFa ? 'رمز عبور و تکرار آن یکسان نیستند.' : 'Passwords do not match.');
+      setLocalError(isFa ? 'رمز و تکرارش با هم نمی‌خونن؛ یه بار دیگه بنویس.' : 'Passwords do not match.');
       return;
     }
     setBusy(true);
@@ -172,7 +172,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, defaultTab 
     const res = await enterGuestMode(guestName.trim() || undefined);
     setBusy(false);
     if (!res.ok) {
-      setLocalError(res.error || (isFa ? 'ورود مهمان ناموفق بود.' : 'Guest login failed.'));
+      setLocalError(res.error || (isFa ? 'ورود به‌عنوان مهمان انجام نشد.' : 'Guest login failed.'));
       return;
     }
     const cleaned = roomInput.trim();
@@ -187,7 +187,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, defaultTab 
     e.preventDefault();
     resetMessages();
     if (!recoveryToken.trim() || !recoveryNewPw || recoveryNewPw !== recoveryConfirmPw) {
-      setLocalError(isFa ? 'توکن بازیابی و رمز عبور جدید یکسان الزامی است.' : 'Valid token and matching passwords required.');
+      setLocalError(isFa ? 'کد بازیابی و رمز جدید (دو بار، یکسان) لازمه.' : 'Valid token and matching passwords required.');
       return;
     }
     setBusy(true);
@@ -204,14 +204,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, defaultTab 
       if (!resp.ok) {
         setLocalError(data.error || 'Reset failed');
       } else {
-        setLocalSuccess(isFa ? 'رمز عبور با موفقیت تغییر یافت. اکنون وارد شوید.' : 'Password reset complete. You can now sign in.');
+        setLocalSuccess(isFa ? 'رمزت عوض شد! حالا می‌تونی وارد شی.' : 'Password reset complete. You can now sign in.');
         setTab('login');
         setRecoveryToken('');
         setRecoveryNewPw('');
         setRecoveryConfirmPw('');
       }
     } catch {
-      setLocalError(isFa ? 'خطا در بازیابی رمز عبور.' : 'Password recovery failed.');
+      setLocalError(isFa ? 'بازیابی رمز انجام نشد. دوباره امتحان کن.' : 'Password recovery failed.');
     } finally {
       setBusy(false);
     }
@@ -260,7 +260,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, defaultTab 
               <div className="flex items-center gap-2.5">
                 <VornLogoIcon size="sm" />
                 <h2 className="text-lg font-bold">
-                  {isFa ? 'حساب کاربری' : 'Account Access'}
+                  {isFa ? 'خوش اومدی' : 'Account Access'}
                 </h2>
                 <span dir="ltr" className="font-vorn-wordmark text-3xl leading-none pt-1">
                   VornRoom
@@ -268,7 +268,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, defaultTab 
               </div>
               <p className="text-xs text-[var(--color-muted)]">
                 {isFa
-                  ? 'ورود و ثبت‌نام مستقل با نام کاربری و رمز عبور یا ورود موقت مهمان.'
+                  ? 'با نام کاربری و رمز وارد شو، یه حساب تازه بساز، یا فقط یه سر بزن و مهمان باش.'
                   : 'Sign in with your username and password, create an account, or enter as a guest.'}
               </p>
             </div>
@@ -387,7 +387,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, defaultTab 
                   <div className="space-y-1 p-3 rounded-[14px] fv-glass-blue border border-[#935073]/40">
                     <label className="text-xs font-semibold flex items-center gap-1.5">
                       <ShieldCheck className="w-4 h-4 text-[#935073]" />
-                      <span>{isFa ? 'کد تایید دو مرحله‌ای (۶ رقمی)' : 'Two-Factor Code (6 digits)'}</span>
+                      <span>{isFa ? 'کد تأیید دومرحله‌ای (۶ رقم)' : 'Two-Factor Code (6 digits)'}</span>
                     </label>
                     <input
                       required
@@ -409,7 +409,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, defaultTab 
                       onChange={(e) => setRememberMe(e.target.checked)}
                       className="rounded accent-[#935073]"
                     />
-                    <span>{isFa ? 'مرا به خاطر بسپار' : 'Remember me'}</span>
+                    <span>{isFa ? 'منو یادت بمونه' : 'Remember me'}</span>
                   </label>
                   <button
                     type="button"
@@ -419,7 +419,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, defaultTab 
                     }}
                     className="text-[var(--fv-accent)] hover:underline cursor-pointer"
                   >
-                    {isFa ? 'بازیابی با توکن' : 'Use recovery token'}
+                    {isFa ? 'رمزم رو فراموش کردم' : 'Use recovery token'}
                   </button>
                 </div>
 
@@ -429,7 +429,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, defaultTab 
                   className="w-full h-11 rounded-[14px] vd-btn-primary font-semibold text-sm inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
                 >
                   <LogIn className="w-4 h-4" />
-                  <span>{busy ? (isFa ? 'در حال ورود...' : 'Signing in...') : isFa ? 'ورود به حساب' : 'Sign In'}</span>
+                  <span>{busy ? (isFa ? 'یه لحظه…' : 'Signing in...') : isFa ? 'وارد شو' : 'Sign In'}</span>
                 </button>
 
                 {allowGoogle && (
@@ -440,7 +440,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, defaultTab 
                       onClick={handleGoogleSignIn}
                       className="w-full h-10 rounded-[12px] fv-solid-panel text-xs font-medium inline-flex items-center justify-center gap-2 hover:border-[var(--fv-accent)] cursor-pointer"
                     >
-                      <span>{isFa ? 'ورود اختیاری با حساب Google' : 'Optional: Continue with Google'}</span>
+                      <span>{isFa ? 'یا با حساب گوگل وارد شو' : 'Optional: Continue with Google'}</span>
                     </button>
                   </div>
                 )}
@@ -451,7 +451,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, defaultTab 
             {tab === 'register' && allowReg && (
               <form onSubmit={handleRegisterSubmit} className="space-y-3">
                 <div className="space-y-1">
-                  <label className="text-xs font-medium">{isFa ? 'نام کاربری (الزامی، انگلیسی)' : 'Username (required)'}</label>
+                  <label className="text-xs font-medium">{isFa ? 'نام کاربری (انگلیسی)' : 'Username (required)'}</label>
                   <input
                     required
                     dir="ltr"
@@ -513,7 +513,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, defaultTab 
                     </div>
                     <div className="text-[11px] text-[var(--color-muted)] flex flex-wrap gap-2">
                       <span>{strength.hasMinLen ? '✓' : '○'} {isFa ? `حداقل ${minPwLen} کاراکتر` : `Min ${minPwLen} chars`}</span>
-                      <span>{strength.hasLetter ? '✓' : '○'} {isFa ? 'حروف انگلیسی' : 'Letters'}</span>
+                      <span>{strength.hasLetter ? '✓' : '○'} {isFa ? 'حرف انگلیسی' : 'Letters'}</span>
                       <span>{strength.hasDigit ? '✓' : '○'} {isFa ? 'عدد' : 'Digit'}</span>
                     </div>
                   </div>
@@ -526,10 +526,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, defaultTab 
                 >
                   {showOptional
                     ? isFa
-                      ? 'بستن فیلدهای اختیاری'
+                      ? 'جمعش کن'
                       : 'Hide optional details'
                     : isFa
-                      ? '+ افزودن نام، ایمیل یا موبایل (اختیاری)'
+                      ? '+ اسم، ایمیل یا موبایل هم اضافه کنم (اگه خواستی)'
                       : '+ Add display name, email, or phone (optional)'}
                 </button>
 
@@ -538,7 +538,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, defaultTab 
                     <input
                       value={regDisplayName}
                       onChange={(e) => setRegDisplayName(e.target.value)}
-                      placeholder={isFa ? 'نام نمایشی (اختیاری)' : 'Display Name (optional)'}
+                      placeholder={isFa ? 'اسمی که بقیه می‌بینن (اگه خواستی)' : 'Display Name (optional)'}
                       className="w-full h-9 px-3 rounded-[10px] vd-surface-input text-xs"
                     />
                     <div className="grid grid-cols-2 gap-2">
@@ -577,7 +577,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, defaultTab 
                       dir="ltr"
                       value={regAvatarUrl}
                       onChange={(e) => setRegAvatarUrl(e.target.value)}
-                      placeholder={isFa ? 'لینک تصویر پروفایل (اختیاری)' : 'Avatar URL (optional)'}
+                      placeholder={isFa ? 'لینک عکس پروفایل (اگه خواستی)' : 'Avatar URL (optional)'}
                       className="w-full h-9 px-3 rounded-[10px] vd-surface-input text-xs"
                     />
                   </div>
@@ -589,7 +589,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, defaultTab 
                   className="w-full h-11 rounded-[14px] vd-btn-primary font-semibold text-sm inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
                 >
                   <UserPlus className="w-4 h-4" />
-                  <span>{busy ? (isFa ? 'در حال ثبت‌نام...' : 'Creating account...') : isFa ? 'ایجاد حساب و ورود' : 'Create Account'}</span>
+                  <span>{busy ? (isFa ? 'دارم حسابت رو می‌سازم…' : 'Creating account...') : isFa ? 'حسابم رو بساز' : 'Create Account'}</span>
                 </button>
               </form>
             )}
@@ -599,27 +599,27 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, defaultTab 
               <form onSubmit={handleGuestSubmit} className="space-y-3.5">
                 <div className="rounded-[14px] p-3 fv-glass-blue text-xs text-[var(--color-muted)] leading-relaxed">
                   {isFa
-                    ? 'نشست مهمان موقت (۴ ساعته) بدون نیاز به ثبت‌نام دائمی ایجاد می‌شود. مهمان‌ها امکان ساخت سازمان، مدیریت کلاس‌ها یا دسترسی به پنل مدیریت را ندارند.'
+                    ? 'بدون ثبت‌نام و برای ۴ ساعت می‌تونی مهمان باشی و تو کلاس‌ها شرکت کنی. فقط یادت باشه مهمان‌ها نمی‌تونن سازمان بسازن، کلاس مدیریت کنن یا پنل مدیریت رو ببینن.'
                     : 'Guest mode creates a temporary 4-hour visitor session without signup. Guests cannot create workspaces, manage billing, or access admin tools.'}
                 </div>
 
                 <div className="space-y-1">
-                  <label className="text-xs font-medium">{isFa ? 'نام نمایشی مهمان (اختیاری)' : 'Guest Display Name (optional)'}</label>
+                  <label className="text-xs font-medium">{isFa ? 'می‌خوای چی صدات کنن؟ (اگه خواستی)' : 'Guest Display Name (optional)'}</label>
                   <input
                     value={guestName}
                     onChange={(e) => setGuestName(e.target.value)}
-                    placeholder={isFa ? 'مثلاً: بازدیدکننده' : 'e.g. Visitor'}
+                    placeholder={isFa ? 'مثلاً: سارا' : 'e.g. Visitor'}
                     className="w-full h-10 px-3.5 rounded-[11px] vd-surface-input text-sm"
                   />
                 </div>
 
                 <div className="space-y-1">
-                  <label className="text-xs font-medium">{isFa ? 'کد یا لینک کلاس/جلسه (اختیاری)' : 'Room ID or Link (optional)'}</label>
+                  <label className="text-xs font-medium">{isFa ? 'کد یا لینک کلاس (اگه داری)' : 'Room ID or Link (optional)'}</label>
                   <input
                     dir="ltr"
                     value={roomInput}
                     onChange={(e) => setRoomInput(e.target.value)}
-                    placeholder={isFa ? 'در صورت خالی بودن فقط نشست مهمان فعال می‌شود' : 'Leave blank to browse public pages as guest'}
+                    placeholder={isFa ? 'خالی بذاری، فقط یه نشست مهمان باز می‌شه' : 'Leave blank to browse public pages as guest'}
                     className="w-full h-10 px-3.5 rounded-[11px] vd-surface-input text-xs"
                   />
                 </div>
@@ -630,7 +630,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, defaultTab 
                   className="w-full h-11 rounded-[14px] vd-btn-primary font-semibold text-sm inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
                 >
                   <UserCheck className="w-4 h-4" />
-                  <span>{busy ? (isFa ? 'در حال ورود...' : 'Entering...') : isFa ? 'ادامه به عنوان مهمان' : 'Continue as Guest'}</span>
+                  <span>{busy ? (isFa ? 'یه لحظه…' : 'Entering...') : isFa ? 'به‌عنوان مهمان ادامه بده' : 'Continue as Guest'}</span>
                 </button>
               </form>
             )}
@@ -640,7 +640,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, defaultTab 
               <form onSubmit={handleRecoverySubmit} className="space-y-3">
                 <div className="text-xs text-[var(--color-muted)]">
                   {isFa
-                    ? 'توکن بازیابی صادرشده توسط مدیر پلتفرم را وارد کرده و رمز عبور جدید تعیین کنید.'
+                    ? 'کدی که مدیر پلتفرم بهت داده رو بزن و یه رمز تازه بذار.'
                     : 'Enter the one-time recovery token issued by an administrator and set a new password.'}
                 </div>
                 <input
@@ -657,7 +657,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, defaultTab 
                   dir="ltr"
                   value={recoveryNewPw}
                   onChange={(e) => setRecoveryNewPw(e.target.value)}
-                  placeholder={isFa ? 'رمز عبور جدید' : 'New password'}
+                  placeholder={isFa ? 'رمز جدید' : 'New password'}
                   className="w-full h-10 px-3 rounded-[11px] vd-surface-input text-xs"
                 />
                 <input
@@ -666,7 +666,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, defaultTab 
                   dir="ltr"
                   value={recoveryConfirmPw}
                   onChange={(e) => setRecoveryConfirmPw(e.target.value)}
-                  placeholder={isFa ? 'تکرار رمز عبور جدید' : 'Confirm new password'}
+                  placeholder={isFa ? 'تکرار رمز جدید' : 'Confirm new password'}
                   className="w-full h-10 px-3 rounded-[11px] vd-surface-input text-xs"
                 />
                 <div className="flex items-center gap-2">
@@ -675,14 +675,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose, defaultTab 
                     disabled={busy}
                     className="flex-1 h-10 rounded-[12px] vd-btn-primary text-xs font-semibold cursor-pointer"
                   >
-                    {isFa ? 'بازنشانی رمز عبور' : 'Reset Password'}
+                    {isFa ? 'رمز رو عوض کن' : 'Reset Password'}
                   </button>
                   <button
                     type="button"
                     onClick={() => setTab('login')}
                     className="h-10 px-4 rounded-[12px] fv-solid-panel text-xs cursor-pointer"
                   >
-                    {isFa ? 'بازگشت' : 'Back'}
+                    {isFa ? 'برگرد' : 'Back'}
                   </button>
                 </div>
               </form>
@@ -712,7 +712,7 @@ export const SuperAdminBootstrapCard: React.FC<{ onCompleted?: () => void }> = (
     e.preventDefault();
     setError('');
     if (password !== confirmPassword) {
-      setError(isFa ? 'رمز عبور و تکرار آن یکسان نیستند.' : 'Passwords do not match.');
+      setError(isFa ? 'رمز و تکرارش با هم نمی‌خونن؛ یه بار دیگه بنویس.' : 'Passwords do not match.');
       return;
     }
     setBusy(true);
@@ -913,7 +913,7 @@ export const WorkspaceOnboarding: React.FC = () => {
               </span>
             </div>
             <h1 className="text-2xl font-bold">
-              {isFa ? 'ساخت فضای کاری' : 'Set up your workspace'}
+              {isFa ? 'بیا یه فضای کاری بسازیم' : 'Set up your workspace'}
             </h1>
           </div>
           <button
@@ -927,7 +927,7 @@ export const WorkspaceOnboarding: React.FC = () => {
 
         <p className="text-sm text-[var(--color-muted)]">
           {isFa
-            ? 'کلاس‌ها، اعضا و فایل‌های هر فضا کاملاً جدا هستند.'
+            ? 'کلاس‌ها، اعضا و فایل‌های هر فضا کاملاً از بقیه جداست.'
             : 'Members, sessions, attendance, and files stay isolated per workspace.'}
         </p>
 
@@ -945,9 +945,9 @@ export const WorkspaceOnboarding: React.FC = () => {
               }`}
             >
               <Building2 className="w-5 h-5 text-[#935073] dark:text-[#F6DBC0]" />
-              <div className="font-semibold text-sm">{isFa ? 'آموزشگاه / تیم' : 'Training Institute'}</div>
+              <div className="font-semibold text-sm">{isFa ? 'آموزشگاه یا تیم' : 'Training Institute'}</div>
               <div className="text-xs text-[var(--color-muted)]">
-                {isFa ? 'چند مدرس و مدیریت اعضا' : 'Multi-instructor & custom RBAC'}
+                {isFa ? 'چند مدرس، مدیریت اعضا و نقش‌ها' : 'Multi-instructor & custom RBAC'}
               </div>
             </motion.button>
 
@@ -965,14 +965,14 @@ export const WorkspaceOnboarding: React.FC = () => {
               <User className="w-5 h-5 text-[#502D55] dark:text-[#F6DBC0]" />
               <div className="font-semibold text-sm">{isFa ? 'مدرس مستقل' : 'Personal Educator'}</div>
               <div className="text-xs text-[var(--color-muted)]">
-                {isFa ? 'شروع سریع کلاس فردی' : 'Fast-start solo classes'}
+                {isFa ? 'خودت و کلاست؛ سریع و بی‌دردسر' : 'Fast-start solo classes'}
               </div>
             </motion.button>
           </div>
 
           <div className="space-y-1.5">
             <label className="text-xs font-medium">
-              {isFa ? 'نام شما در کلاس‌ها' : 'Your display name'}
+              {isFa ? 'اسمت تو کلاس‌ها' : 'Your display name'}
             </label>
             <input
               required
@@ -987,10 +987,10 @@ export const WorkspaceOnboarding: React.FC = () => {
             <label className="text-xs font-medium">
               {workspaceType === 'institute'
                 ? isFa
-                  ? 'نام آموزشگاه یا موسسه'
+                  ? 'اسم آموزشگاه یا مؤسسه'
                   : 'Institute name'
                 : isFa
-                  ? 'عنوان فضای آموزشی'
+                  ? 'اسم فضای کاری‌ت'
                   : 'Workspace title'}
             </label>
             <input
@@ -1020,7 +1020,7 @@ export const WorkspaceOnboarding: React.FC = () => {
             className="w-full h-12 rounded-[14px] vd-btn-primary font-semibold text-sm inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
           >
             <CheckCircle2 className="w-4 h-4" />
-            <span>{saving ? (isFa ? 'در حال ساخت...' : 'Creating...') : isFa ? 'ساخت فضا و ورود' : 'Create & Continue'}</span>
+            <span>{saving ? (isFa ? 'دارم می‌سازم…' : 'Creating...') : isFa ? 'بساز و برو تو' : 'Create & Continue'}</span>
           </motion.button>
         </form>
       </motion.div>

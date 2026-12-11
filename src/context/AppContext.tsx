@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { authFetch, setMemorySessionToken } from '../lib/authClient.ts';
 import { logOut as firebaseLogOut, signInWithGoogle } from '../lib/firebase.ts';
 import type { Locale, ThemeMode } from '../shared/i18n.ts';
@@ -92,14 +92,32 @@ interface AppContextValue {
 
 const AppContext = createContext<AppContextValue | null>(null);
 
+/** Storage can throw (private mode, blocked cookies, sandboxed frames); the app must not. */
+const store = {
+  get(key: string): string | null {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  },
+  set(key: string, value: string): void {
+    try {
+      localStorage.setItem(key, value);
+    } catch {
+      /* preference simply won't persist */
+    }
+  },
+};
+
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [locale, setLocaleState] = useState<Locale>(() => {
-    const saved = localStorage.getItem('fv_locale');
+    const saved = store.get('fv_locale');
     return saved === 'en' ? 'en' : 'fa';
   });
 
   const [theme, setThemeState] = useState<ThemeMode>(() => {
-    const saved = localStorage.getItem('fv_theme');
+    const saved = store.get('fv_theme');
     if (saved === 'light' || saved === 'dark' || saved === 'system') return saved;
     return 'system';
   });
@@ -112,8 +130,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [authLoading, setAuthLoading] = useState<boolean>(true);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [organizations, setOrganizations] = useState<OrganizationSummary[]>([]);
-  const [activeOrgId, setActiveOrgIdState] = useState<string | null>(() => localStorage.getItem('fv_org_id'));
+  const [activeOrgId, setActiveOrgIdState] = useState<string | null>(() => store.get('fv_org_id'));
   const [authError, setAuthError] = useState<string | null>(null);
+  const localeRef = useRef<Locale>(locale);
+  localeRef.current = locale;
+  /** Picks the message in the language the visitor is actually reading. */
+  const tr = (fa: string, en: string) => (localeRef.current === 'fa' ? fa : en);
   const [needsBootstrap, setNeedsBootstrap] = useState<boolean>(false);
   const [platformConfig, setPlatformConfig] = useState<PublicPlatformConfig | null>(null);
   const [activeAnnouncements, setActiveAnnouncements] = useState<AnnouncementItem[]>([]);
@@ -153,11 +175,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const applyOrgSelection = useCallback((orgs: OrganizationSummary[]) => {
     setOrganizations(orgs);
     if (orgs.length > 0) {
-      const saved = localStorage.getItem('fv_org_id');
+      const saved = store.get('fv_org_id');
       const exists = orgs.some((o) => o.id === saved);
       if (!exists) {
         const firstId = orgs[0].id;
-        localStorage.setItem('fv_org_id', firstId);
+        store.set('fv_org_id', firstId);
         setActiveOrgIdState(firstId);
       }
     }
@@ -196,12 +218,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (!resp.ok) {
         setProfile(null);
         setOrganizations([]);
+        void refreshAnnouncements();
         return;
       }
       const data = await resp.json();
       if (!data.authenticated || !data.user) {
         setProfile(null);
         setOrganizations([]);
+        void refreshAnnouncements();
         return;
       }
       setProfile(data.user);
@@ -216,7 +240,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let active = true;
     (async () => {
       try {
-        await Promise.all([refreshBootstrapStatus(), refreshMe(), refreshAnnouncements()]);
+        await Promise.all([refreshBootstrapStatus(), refreshMe()]);
       } finally {
         if (active) setAuthLoading(false);
       }
@@ -224,14 +248,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => {
       active = false;
     };
-  }, [refreshBootstrapStatus, refreshMe, refreshAnnouncements]);
+  }, [refreshBootstrapStatus, refreshMe]);
 
   const ensureAuth = useCallback(() => {
     // Native cookie + memory session requires no external SDK warmup
   }, []);
 
   const setLocale = (loc: Locale) => {
-    localStorage.setItem('fv_locale', loc);
+    store.set('fv_locale', loc);
     setLocaleState(loc);
     if (profile && !profile.isGuest) {
       void authFetch('/api/me/preferences', {
@@ -242,7 +266,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const setTheme = (t: ThemeMode) => {
-    localStorage.setItem('fv_theme', t);
+    store.set('fv_theme', t);
     setThemeState(t);
     if (profile && !profile.isGuest) {
       void authFetch('/api/me/preferences', {
@@ -253,7 +277,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const setActiveOrgId = (id: string) => {
-    localStorage.setItem('fv_org_id', id);
+    store.set('fv_org_id', id);
     setActiveOrgIdState(id);
   };
 
@@ -271,8 +295,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return { ok: false, mfaRequired: true, error: data.error };
       }
       if (!resp.ok) {
-        setAuthError(data.error || 'ورود ناموفق بود.');
-        return { ok: false, error: data.error || 'ورود ناموفق بود.' };
+        setAuthError(data.error || tr('ورود نشد. نام کاربری و رمزت رو یه بار دیگه چک کن.', 'Sign-in failed. Check your username and password.'));
+        return { ok: false, error: data.error || tr('ورود نشد. نام کاربری و رمزت رو یه بار دیگه چک کن.', 'Sign-in failed. Check your username and password.') };
       }
       if (data.sessionToken) setMemorySessionToken(data.sessionToken);
       setProfile(data.user);
@@ -280,7 +304,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       void refreshAnnouncements();
       return { ok: true };
     } catch {
-      const msg = 'ارتباط با سرور احراز هویت برقرار نشد.';
+      const msg = tr('به سرور وصل نشدم. اینترنتت رو چک کن و دوباره بزن.', 'Could not reach the server. Check your connection and try again.');
       setAuthError(msg);
       return { ok: false, error: msg };
     }
@@ -295,8 +319,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       const data = await resp.json();
       if (!resp.ok) {
-        setAuthError(data.error || 'ثبت‌نام ناموفق بود.');
-        return { ok: false, error: data.error || 'ثبت‌نام ناموفق بود.' };
+        setAuthError(data.error || tr('ثبت‌نام انجام نشد. اطلاعاتت رو یه نگاه دیگه بنداز.', 'Sign-up failed. Please review your details.'));
+        return { ok: false, error: data.error || tr('ثبت‌نام انجام نشد. اطلاعاتت رو یه نگاه دیگه بنداز.', 'Sign-up failed. Please review your details.') };
       }
       if (data.sessionToken) setMemorySessionToken(data.sessionToken);
       setProfile(data.user);
@@ -304,7 +328,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       void refreshAnnouncements();
       return { ok: true };
     } catch {
-      const msg = 'خطا در ثبت‌نام حساب کاربری.';
+      const msg = tr('وسط ثبت‌نام یه مشکلی پیش اومد. دوباره امتحان کن.', 'Something went wrong while signing you up. Try again.');
       setAuthError(msg);
       return { ok: false, error: msg };
     }
@@ -319,15 +343,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       const data = await resp.json();
       if (!resp.ok) {
-        setAuthError(data.error || 'ورود مهمان ناموفق بود.');
-        return { ok: false, error: data.error || 'ورود مهمان ناموفق بود.' };
+        setAuthError(data.error || tr('ورود به‌عنوان مهمان انجام نشد.', 'Guest entry failed.'));
+        return { ok: false, error: data.error || tr('ورود به‌عنوان مهمان انجام نشد.', 'Guest entry failed.') };
       }
       if (data.sessionToken) setMemorySessionToken(data.sessionToken);
       setProfile(data.user);
       setOrganizations([]);
       return { ok: true };
     } catch {
-      const msg = 'خطا در ایجاد نشست مهمان.';
+      const msg = tr('نشست مهمان ساخته نشد. دوباره امتحان کن.', 'Could not start a guest session. Try again.');
       setAuthError(msg);
       return { ok: false, error: msg };
     }
@@ -349,8 +373,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       const data = await resp.json();
       if (!resp.ok) {
-        setAuthError(data.error || 'ایجاد مدیر ارشد اولیه ناموفق بود.');
-        return { ok: false, error: data.error || 'ایجاد مدیر ارشد اولیه ناموفق بود.' };
+        setAuthError(data.error || tr('مدیر ارشد اولیه ساخته نشد.', 'Could not create the first super admin.'));
+        return { ok: false, error: data.error || tr('مدیر ارشد اولیه ساخته نشد.', 'Could not create the first super admin.') };
       }
       if (data.sessionToken) setMemorySessionToken(data.sessionToken);
       setProfile(data.user);
@@ -358,7 +382,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       applyOrgSelection(data.organizations || []);
       return { ok: true };
     } catch {
-      const msg = 'خطا در راه‌اندازی مدیر ارشد.';
+      const msg = tr('راه‌اندازی مدیر ارشد با مشکل روبه‌رو شد.', 'Super admin setup hit a problem.');
       setAuthError(msg);
       return { ok: false, error: msg };
     }
@@ -375,7 +399,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       const data = await resp.json();
       if (!resp.ok) {
-        setAuthError(data.error || 'ورود با Google تایید نشد.');
+        setAuthError(data.error || tr('گوگل ورودت رو تأیید نکرد.', 'Google sign-in was not approved.'));
         return false;
       }
       if (data.sessionToken) setMemorySessionToken(data.sessionToken);
@@ -386,7 +410,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const msg =
         err instanceof Error
           ? err.message
-          : 'ورود با Google لغو شد یا در دسترس نیست. لطفاً از ورود با نام کاربری استفاده کنید.';
+          : tr('ورود با گوگل لغو شد یا الان در دسترس نیست. با نام کاربری وارد شو.', 'Google sign-in was cancelled or is unavailable. Use your username instead.');
       setAuthError(msg);
       return false;
     }
@@ -412,43 +436,60 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const activeOrg = organizations.find((o) => o.id === activeOrgId) ?? organizations[0] ?? null;
 
-  return (
-    <AppContext.Provider
-      value={{
-        locale,
-        setLocale,
-        theme,
-        setTheme,
-        resolvedDark,
-        firebaseUser: profile,
-        authLoading,
-        profile,
-        isGuest: Boolean(profile?.isGuest || profile?.platformRole === 'GUEST'),
-        needsBootstrap,
-        platformConfig,
-        activeAnnouncements,
-        organizations,
-        activeOrg,
-        setActiveOrgId,
-        route,
-        navigate,
-        refreshMe,
-        refreshBootstrapStatus,
-        loginLocal,
-        registerLocal,
-        enterGuestMode,
-        bootstrapSuperAdmin,
-        signIn,
-        signOut,
-        signOutAll,
-        ensureAuth,
-        authError,
-        clearAuthError: () => setAuthError(null),
-      }}
-    >
-      {children}
-    </AppContext.Provider>
+  const value = useMemo<AppContextValue>(
+    () => ({
+    locale,
+    setLocale,
+    theme,
+    setTheme,
+    resolvedDark,
+    firebaseUser: profile,
+    authLoading,
+    profile,
+    isGuest: Boolean(profile?.isGuest || profile?.platformRole === 'GUEST'),
+    needsBootstrap,
+    platformConfig,
+    activeAnnouncements,
+    organizations,
+    activeOrg,
+    setActiveOrgId,
+    route,
+    navigate,
+    refreshMe,
+    refreshBootstrapStatus,
+    loginLocal,
+    registerLocal,
+    enterGuestMode,
+    bootstrapSuperAdmin,
+    signIn,
+    signOut,
+    signOutAll,
+    ensureAuth,
+    authError,
+    clearAuthError: () => setAuthError(null),
+  }),
+    // The action functions close over `profile`/`locale`; they are listed through their state.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      locale,
+      theme,
+      resolvedDark,
+      profile,
+      authLoading,
+      needsBootstrap,
+      platformConfig,
+      activeAnnouncements,
+      organizations,
+      activeOrg,
+      route,
+      navigate,
+      refreshMe,
+      refreshBootstrapStatus,
+      authError,
+    ],
   );
+
+  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 };
 
 export function useApp() {

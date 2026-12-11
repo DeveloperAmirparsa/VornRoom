@@ -1,4 +1,5 @@
 import http from 'node:http';
+import fs from 'node:fs';
 import path from 'node:path';
 import dotenv from 'dotenv';
 import express from 'express';
@@ -91,10 +92,28 @@ async function startServer() {
       }),
     );
 
+    // A missing file under /assets must be a real 404, not the HTML shell with a 200:
+    // browsers would otherwise cache HTML as a script/stylesheet after a deploy.
+    app.use('/assets', (_req, res) => {
+      res.status(404).type('text/plain').send('Not found');
+    });
+
+    // Read the shell once; it is tiny and only changes on deploy.
+    let indexHtml: string | null = null;
+    try {
+      indexHtml = fs.readFileSync(path.resolve(distDir, 'index.html'), 'utf8');
+    } catch {
+      indexHtml = null;
+    }
+
     app.get('*', (_req, res) => {
       // The HTML shell points at hashed bundles, so it must always be revalidated.
       res.setHeader('Cache-Control', 'no-cache');
-      res.sendFile(path.resolve(distDir, 'index.html'));
+      if (indexHtml) {
+        res.type('html').send(indexHtml);
+      } else {
+        res.sendFile(path.resolve(distDir, 'index.html'));
+      }
     });
   }
 

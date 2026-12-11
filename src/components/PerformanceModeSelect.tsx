@@ -44,10 +44,10 @@ export const PerformanceModeSelect: React.FC<{ className?: string; compact?: boo
   return (
     <label
       className={`inline-flex items-center gap-2 rounded-[12px] fv-solid-panel px-2.5 py-1.5 text-xs text-[var(--fv-muted)] ${className}`}
-      title={isFa ? 'میزان جلوه‌های بصری و مصرف منابع' : 'Rendering quality and resource use'}
+      title={isFa ? 'هر چی بالاتر، جلوه‌ها قشنگ‌تر ولی دستگاه بیشتر درگیر می‌شه' : 'Rendering quality and resource use'}
     >
       <Gauge className="w-3.5 h-3.5 text-[#935073] dark:text-[#F6DBC0] shrink-0" aria-hidden="true" />
-      {!compact && <span className="font-medium whitespace-nowrap">{isFa ? 'عملکرد' : 'Performance'}</span>}
+      {!compact && <span className="font-medium whitespace-nowrap">{isFa ? 'سرعت و جلوه' : 'Performance'}</span>}
       <select
         value={mode}
         onChange={(e) => setPerformanceMode(e.target.value as PerfMode)}

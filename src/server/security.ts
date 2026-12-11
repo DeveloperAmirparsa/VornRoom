@@ -122,23 +122,31 @@ export function hashApiKey(rawKey: string): string {
 }
 
 const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+let lastRateSweep = 0;
+
+/** Drops only buckets whose window already closed, so a flood can never evict a live limit. */
+function sweepRateBuckets(now: number): void {
+  if (now - lastRateSweep < 30_000 && rateBuckets.size < 5000) return;
+  lastRateSweep = now;
+  for (const [key, bucket] of rateBuckets) {
+    if (bucket.resetAt <= now) rateBuckets.delete(key);
+  }
+}
 
 export function rateLimit(bucketName: string, maxRequests: number, windowMs: number) {
   return (req: Request, res: Response, next: NextFunction): void => {
     const ip = req.ip || req.socket.remoteAddress || 'unknown';
     const key = `${bucketName}:${ip}`;
     const now = Date.now();
+    sweepRateBuckets(now);
     const existing = rateBuckets.get(key);
     if (!existing || existing.resetAt <= now) {
       rateBuckets.set(key, { count: 1, resetAt: now + windowMs });
-      if (rateBuckets.size > 5000) {
-        const firstKey = rateBuckets.keys().next().value;
-        if (firstKey) rateBuckets.delete(firstKey);
-      }
       next();
       return;
     }
     if (existing.count >= maxRequests) {
+      res.setHeader('Retry-After', String(Math.max(1, Math.ceil((existing.resetAt - now) / 1000))));
       res.status(429).json({ error: 'Too many requests. Please slow down.' });
       return;
     }
