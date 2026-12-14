@@ -5,10 +5,27 @@ dotenv.config();
 
 const databaseUrl = process.env['DATABASE_URL']?.trim();
 
+function resolveSsl(host?: string): boolean {
+  const explicit = process.env['DATABASE_SSL']?.trim().toLowerCase();
+  if (['false', 'disable', 'off'].includes(explicit || '')) return false;
+  if (['true', 'require', 'verify-ca', 'verify-full'].includes(explicit || '')) return true;
+  const normalizedHost = host?.toLowerCase() || '';
+  return !(
+    normalizedHost === 'localhost' ||
+    normalizedHost === '127.0.0.1' ||
+    normalizedHost.endsWith('.railway.internal') ||
+    normalizedHost.endsWith('.internal')
+  );
+}
+
 function buildDbCredentials() {
   if (databaseUrl) {
+    const host = (() => {
+      try { return new URL(databaseUrl).hostname; } catch { return ''; }
+    })();
     return {
       url: databaseUrl,
+      ssl: resolveSsl(host),
     };
   }
 
@@ -27,7 +44,7 @@ function buildDbCredentials() {
     user,
     password,
     database: sqlDbName,
-    ssl: false as const,
+    ssl: resolveSsl(sqlHost),
   };
 }
 

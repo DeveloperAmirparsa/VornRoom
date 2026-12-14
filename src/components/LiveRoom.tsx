@@ -1,54 +1,36 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle,
-  ArrowRight,
-  BarChart2,
-  Check,
   CheckCircle2,
-  Clipboard,
-  Download,
+  ChevronDown,
+  ChevronUp,
   FileText,
-  Globe,
   Hand,
-  HelpCircle,
   KeyRound,
   LayoutGrid,
   Lock,
-  LogOut,
-  MessageSquare,
+  Maximize2,
+  Minimize2,
   Mic,
   MicOff,
-  Monitor,
-  MonitorUp,
-  Moon,
   PenTool,
-  PhoneOff,
-  Radio,
-  Send,
-  ShieldAlert,
-  ShieldCheck,
-  SlidersHorizontal,
-  Smile,
-  Sparkles,
-  Sun,
-  Trash2,
-  Upload,
-  UserMinus,
-  Users,
+  Sliders,
   Video,
   VideoOff,
-  Volume2,
-  Wifi,
-  WifiOff,
   X,
 } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
 import { useApp } from '../context/AppContext.tsx';
-import { authFetch } from '../lib/firebase.ts';
+import { authFetch } from '../lib/authClient.ts';
 import { getPerformanceTier } from '../lib/performance.ts';
 import {
-  attachEncodedReceiverTransform,
-  attachEncodedSenderTransform,
+  clampWorkspaceWidths,
+  createPresetLayoutConfig,
+  LAYOUT_PRESETS,
+  type LayoutPresetId,
+  loadPersonalLayoutConfig,
+  type PersonalRoomLayoutConfig,
+  savePersonalLayoutConfig,
+} from '../lib/roomLayout.ts';
+import {
   computeSessionTransportCode,
   decryptRoomText,
   deriveRoomSecurityKey,
@@ -56,11 +38,21 @@ import {
   isEncryptedPayload,
   supportsEncodedMediaTransforms,
 } from '../lib/roomCrypto.ts';
-import { COPY, formatDuration, formatNumber } from '../shared/i18n.ts';
+import {
+  classifyMediaError,
+  type IceServerDiagnostics,
+  type RoomRtcSignal,
+  type WebRtcEngineDiagnostics,
+  WebRtcRoomEngine,
+} from '../lib/webrtcManager.ts';
+import { isPlatformAdminRole } from '../shared/capabilities.ts';
+import { COPY } from '../shared/i18n.ts';
 import type {
   BreakoutRoomItem,
   ChatMsg,
+  DocumentViewMode,
   PollItem,
+  PresenterDocumentView,
   QaItem,
   RoomParticipant,
   SessionRecord,
@@ -68,9 +60,38 @@ import type {
   WhiteboardLaserState,
   WhiteboardOp,
 } from '../shared/types.ts';
-import { type BoardShape, WhiteboardCanvas } from './WhiteboardCanvas.tsx';
-import { VornLogoIcon } from './VornLogoIcon.tsx';
-import { PerformanceModeSelect } from './PerformanceModeSelect.tsx';
+import type { LocalPdfViewState } from './PdfPresentation.tsx';
+import type { BoardShape } from './WhiteboardCanvas.tsx';
+import { Button, Card, ConfirmDialog, FormField, Modal, PasswordInput, Select, StatusBadge } from './ui/index.ts';
+import type {
+  RemoteAudioPlaybackTelemetry,
+  RemoteVideoRenderTelemetry,
+  SignalingHealthSummary,
+} from './classroom/ConnectionDiagnosticsPanel.tsx';
+import { ParticipantTile } from './classroom/ParticipantTile.tsx';
+import { PersonalLayoutEditor } from './classroom/PersonalLayoutEditor.tsx';
+import { RemoteAudio } from './classroom/RemoteMediaRenderers.tsx';
+import { RoomControlBar } from './classroom/RoomControlBar.tsx';
+import {
+  PreJoinLobby,
+  RoomKickedScreen,
+  RoomLoadingScreen,
+  RoomUnavailableScreen,
+  RoomWaitingLobby,
+} from './classroom/RoomLobby.tsx';
+import { RoomSidePanel } from './classroom/RoomSidePanel.tsx';
+import { RoomTopBar } from './classroom/RoomTopBar.tsx';
+import type { AiArtifactRecord, FloatingReaction, RoomAsset, RoomInfo, SidePanel, StageTab } from './classroom/types.ts';
+
+const LazyWhiteboardCanvas = React.lazy(() =>
+  import('./WhiteboardCanvas.tsx').then((m) => ({ default: m.WhiteboardCanvas })),
+);
+const LazyPdfPresentation = React.lazy(() =>
+  import('./PdfPresentation.tsx').then((m) => ({ default: m.PdfPresentation })),
+);
+const LazyConnectionDiagnosticsPanel = React.lazy(() =>
+  import('./classroom/ConnectionDiagnosticsPanel.tsx').then((m) => ({ default: m.ConnectionDiagnosticsPanel })),
+);
 
 function pickRecorderMime(candidates: string[]): string | undefined {
   if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') return undefined;
@@ -108,59 +129,10 @@ interface LiveRoomProps {
   onOpenAuth: () => void;
 }
 
-type SidePanel = 'participants' | 'chat' | 'qa' | 'polls' | 'files' | 'breakouts' | 'ai' | null;
-type StageTab = 'video' | 'whiteboard' | 'file';
+const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
+  { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
+];
 
-interface RoomInfo {
-  id: string;
-  title: string;
-  description: string;
-  template: 'class' | 'webinar' | 'meeting' | 'hybrid';
-  joinPolicy: string;
-  maxParticipants: number;
-  guestEnabled: boolean;
-  publicRegistrationEnabled: boolean;
-  waitingRoomEnabled: boolean;
-  status: string;
-  orgName: string;
-  orgLogoUrl: string | null;
-  orgDisabled: boolean;
-}
-
-interface RoomAsset {
-  id: string;
-  filename: string;
-  mimeType: string;
-  sizeBytes: number;
-  visibility: string;
-  allowDownload: boolean;
-}
-
-interface AiArtifactRecord {
-  id: string;
-  artifactType: string;
-  modelId: string;
-  status: string;
-  contentJson: Record<string, unknown>;
-  createdAt: string;
-}
-
-interface FloatingReaction {
-  id: string;
-  senderName: string;
-  emoji: string;
-}
-
-const ICE_SERVERS: RTCConfiguration = {
-  iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
-};
-
-/**
- * Device-adaptive capture budget. A P2P mesh multiplies every sender by the number of
- * peers, so capping resolution/frame-rate on weak hardware is the single biggest win
- * for encode CPU and uplink. The high profile keeps 720p30; the low profiles send a
- * smaller, cheaper stream instead of dropping the call entirely.
- */
 function cameraConstraintsForDevice(deviceId?: string): MediaTrackConstraints {
   const tier = getPerformanceTier();
   const preset =
@@ -191,28 +163,44 @@ function audioConstraintsForDevice(deviceId?: string): MediaTrackConstraints {
   return constraints;
 }
 
-/** Upper bound for the video sender, per device profile. */
 function videoBitrateCapForDevice(): number {
   const tier = getPerformanceTier();
   return tier === 'ultra' ? 250 : tier === 'low' ? 450 : tier === 'balanced' ? 1000 : 1500;
 }
 
-const DuskAmbientOrbs: React.FC = () => (
-  <div className="pointer-events-none fixed inset-0 overflow-hidden z-0" aria-hidden="true">
-    <div
-      className="vd-orb-a absolute -top-24 start-[12%] w-[440px] h-[440px] rounded-full blur-[110px] opacity-40 dark:opacity-30"
-      style={{ background: 'radial-gradient(circle, #935073 0%, transparent 72%)' }}
-    />
-    <div
-      className="vd-orb-b absolute -bottom-24 end-[8%] w-[520px] h-[520px] rounded-full blur-[130px] opacity-35 dark:opacity-28"
-      style={{ background: 'radial-gradient(circle, #502D55 0%, transparent 74%)' }}
-    />
-    <div
-      className="vd-orb-c hidden lg:block absolute top-[40%] start-[45%] w-[340px] h-[340px] rounded-full blur-[115px] opacity-25 dark:opacity-15"
-      style={{ background: 'radial-gradient(circle, #F6DBC0 0%, transparent 72%)' }}
-    />
+const StageLoadingFallback: React.FC<{ label: string }> = ({ label }) => (
+  <div className="h-full min-h-[260px] flex flex-col items-center justify-center gap-3 text-[var(--vr-muted)]">
+    <div className="w-8 h-8 rounded-full border-[3px] border-[var(--vr-accent)]/20 border-t-[var(--vr-primary)] animate-spin" />
+    <span className="text-xs font-medium">{label}</span>
   </div>
 );
+
+const DEFAULT_PRESENTER_VIEW: PresenterDocumentView = {
+  assetId: null,
+  pageIndex: 0,
+  zoom: 1,
+  fitMode: 'fit-page',
+  viewportX: 0,
+  viewportY: 0,
+};
+
+function resolvePresenterViewFromSession(s?: SessionRecord | null): PresenterDocumentView {
+  if (!s?.activeDocumentAssetId) return { ...DEFAULT_PRESENTER_VIEW };
+  const v = s.activeDocumentView;
+  const matchesAsset = v && v.assetId === s.activeDocumentAssetId;
+  return {
+    assetId: s.activeDocumentAssetId,
+    pageIndex: Math.max(0, Math.min(499, Math.trunc(matchesAsset ? v.pageIndex : (s.activeDocumentPage ?? 0)))),
+    zoom: matchesAsset && Number.isFinite(v.zoom) ? Math.max(0.25, Math.min(4, v.zoom)) : 1,
+    fitMode:
+      matchesAsset && (v.fitMode === 'fit-page' || v.fitMode === 'fit-width' || v.fitMode === 'custom')
+        ? v.fitMode
+        : 'fit-page',
+    viewportX: matchesAsset && Number.isFinite(v.viewportX) ? Math.max(0, Math.min(1, v.viewportX)) : 0,
+    viewportY: matchesAsset && Number.isFinite(v.viewportY) ? Math.max(0, Math.min(1, v.viewportY)) : 0,
+    updatedAt: matchesAsset ? v.updatedAt : undefined,
+  };
+}
 
 export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => {
   const { locale, setLocale, theme, setTheme, firebaseUser, isGuest, profile, navigate } = useApp();
@@ -220,13 +208,13 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
   const t = COPY[locale];
 
   // Pre-join state
-  const [roomInfo, setRoomInfo] = useState<RoomInfo & { hasTickets?: boolean } | null>(null);
+  const [roomInfo, setRoomInfo] = useState<RoomInfo | null>(null);
   const [infoLoading, setInfoLoading] = useState(true);
   const [infoError, setInfoError] = useState('');
   const [displayName, setDisplayName] = useState(profile?.displayName || '');
   const [passcode, setPasscode] = useState('');
-  const [ticketCodeInput, setTicketCodeInput] = useState(() =>
-    new URLSearchParams(window.location.search).get('ticket') || '',
+  const [ticketCodeInput, setTicketCodeInput] = useState(
+    () => new URLSearchParams(window.location.search).get('ticket') || '',
   );
   const [joinError, setJoinError] = useState('');
   const [joining, setJoining] = useState(false);
@@ -238,8 +226,8 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
   const [selectedMicId, setSelectedMicId] = useState('');
   const [selectedCamId, setSelectedCamId] = useState('');
   const [selectedSpeakerId, setSelectedSpeakerId] = useState('');
+  const [audioPlaybackBlocked, setAudioPlaybackBlocked] = useState(false);
   const [micLevel, setMicLevel] = useState(0);
-  const [netQuality, setNetQuality] = useState<{ downKbps: number; rttMs: number; lossPct: number } | null>(null);
   const [speakingKey, setSpeakingKey] = useState<string | null>(null);
   const [deviceWarning, setDeviceWarning] = useState('');
   const [audioOnly, setAudioOnly] = useState(false);
@@ -272,24 +260,86 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
   // UI & controls
   const [wsStatus, setWsStatus] = useState<'connecting' | 'connected' | 'reconnecting' | 'disconnected'>('disconnected');
   const [showDiagnostics, setShowDiagnostics] = useState(false);
+  const [showDeviceSettings, setShowDeviceSettings] = useState(false);
+  const canViewDiagnostics = Boolean(
+    profile && !isGuest && isPlatformAdminRole(profile.platformRole, profile.isSuperAdmin),
+  );
+  const canViewDiagnosticsRef = useRef(canViewDiagnostics);
+  canViewDiagnosticsRef.current = canViewDiagnostics;
   const [stageTab, setStageTab] = useState<StageTab>('video');
-  const [layoutMode, setLayoutMode] = useState<'speaker' | 'grid'>('grid');
-  const [sidePanel, setSidePanel] = useState<SidePanel>('participants');
+  // Personal Local-Only Workspace Layout Customization
+  const layoutScopeKey = useMemo(() => (profile?.id ? `u_${profile.id}` : 'guest'), [profile?.id]);
+  const [personalLayout, setPersonalLayout] = useState<PersonalRoomLayoutConfig>(() =>
+    loadPersonalLayoutConfig(profile?.id ? `u_${profile.id}` : 'guest'),
+  );
+  const [layoutMode, setLayoutMode] = useState<'speaker' | 'grid'>(() =>
+    LAYOUT_PRESETS[loadPersonalLayoutConfig(profile?.id ? `u_${profile.id}` : 'guest').preset].videoMode,
+  );
+  const [sidePanel, setSidePanel] = useState<SidePanel>(null);
   const [micEnabled, setMicEnabled] = useState(true);
   const [camEnabled, setCamEnabled] = useState(true);
   const [screenSharing, setScreenSharing] = useState(false);
-  const [showReactionsMenu, setShowReactionsMenu] = useState(false);
   const [reactions, setReactions] = useState<FloatingReaction[]>([]);
-  const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [roomNotice, setRoomNotice] = useState('');
   const [breakoutBanner, setBreakoutBanner] = useState('');
   const [confirmEndModal, setConfirmEndModal] = useState(false);
+  const [endingSession, setEndingSession] = useState(false);
   const [kickedMessage, setKickedMessage] = useState('');
 
-  // Active stage shared file
+  const [customizeLayoutMode, setCustomizeLayoutMode] = useState(false);
+  const [layoutEditorOpen, setLayoutEditorOpen] = useState(false);
+  const [stageFullscreen, setStageFullscreen] = useState(false);
+  const workspaceRowRef = useRef<HTMLDivElement | null>(null);
+  const [workspaceWidthPx, setWorkspaceWidthPx] = useState(1280);
+  const [workspaceHeightPx, setWorkspaceHeightPx] = useState(720);
+
+  useEffect(() => {
+    const loaded = loadPersonalLayoutConfig(layoutScopeKey);
+    setPersonalLayout(loaded);
+    setLayoutMode(LAYOUT_PRESETS[loaded.preset].videoMode);
+  }, [layoutScopeKey]);
+
+  const updatePersonalLayout = useCallback(
+    (updater: PersonalRoomLayoutConfig | ((prev: PersonalRoomLayoutConfig) => PersonalRoomLayoutConfig)) => {
+      setPersonalLayout((prev) => {
+        const next = typeof updater === 'function' ? updater(prev) : updater;
+        return savePersonalLayoutConfig(layoutScopeKey, next);
+      });
+    },
+    [layoutScopeKey],
+  );
+
+  const handleApplyLayoutPreset = useCallback(
+    (presetId: LayoutPresetId) => {
+      const next = savePersonalLayoutConfig(layoutScopeKey, createPresetLayoutConfig(presetId));
+      setPersonalLayout(next);
+      setLayoutMode(LAYOUT_PRESETS[next.preset].videoMode);
+    },
+    [layoutScopeKey],
+  );
+
+  // Active stage shared file & Independent / Follow Presenter state
   const [activeFilePreview, setActiveFilePreview] = useState<{ asset: RoomAsset; url: string } | null>(null);
+  const [presentationUrl, setPresentationUrl] = useState<string | null>(null);
+  const [presentationUrlError, setPresentationUrlError] = useState('');
+  const [uploadingFiles, setUploadingFiles] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState({ completed: 0, total: 0 });
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [fitWidth, setFitWidth] = useState(true);
+  const [presenterView, setPresenterView] = useState<PresenterDocumentView>(DEFAULT_PRESENTER_VIEW);
+  const [pdfViewMode, setPdfViewMode] = useState<DocumentViewMode>('follow');
+  const [localPdfView, setLocalPdfView] = useState<LocalPdfViewState>({
+    pageIndex: 0,
+    zoom: 1,
+    fitMode: 'fit-page',
+    viewportX: 0,
+    viewportY: 0,
+  });
+  const lastActiveDocAssetIdRef = useRef<string | null>(null);
+  const presenterViewEmitTimerRef = useRef<number | null>(null);
+  const pendingPresenterViewRef = useRef<PresenterDocumentView | null>(null);
+  const lastPresenterEmitAtRef = useRef(0);
 
   // Panel local form states
   const [chatInput, setChatInput] = useState('');
@@ -309,9 +359,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
   const [uploadAllowDownload, setUploadAllowDownload] = useState(true);
   const [fileError, setFileError] = useState('');
 
-  const [breakoutNamesText, setBreakoutNamesText] = useState(
-    isFa ? 'گروه ۱\nگروه ۲' : 'Group 1\nGroup 2',
-  );
+  const [breakoutNamesText, setBreakoutNamesText] = useState(isFa ? 'گروه ۱\nگروه ۲' : 'Group 1\nGroup 2');
   const [breakoutAutoAssign, setBreakoutAutoAssign] = useState(true);
   const [broadcastText, setBroadcastText] = useState('');
 
@@ -336,15 +384,86 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectAttemptRef = useRef(0);
   const reconnectTimerRef = useRef<number | null>(null);
-  const peerConnectionsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
+  const heartbeatTimerRef = useRef<number | null>(null);
+  const explicitLeaveRef = useRef(false);
+  const leavingRef = useRef(false);
+  const rtcEngineRef = useRef<WebRtcRoomEngine | null>(null);
+  const remoteAudioElementsRef = useRef<Map<string, HTMLAudioElement>>(new Map());
+  const blockedRemoteAudioRef = useRef<Set<string>>(new Set());
+  const iceServersRef = useRef<RTCIceServer[]>(DEFAULT_ICE_SERVERS);
+  const iceServersReadyRef = useRef(false);
+  const pendingRemoteSignalsRef = useRef<Array<{ fromKey: string; signal: RoomRtcSignal }>>([]);
+  const [iceServersReady, setIceServersReady] = useState(false);
+  const [roomStateReady, setRoomStateReady] = useState(false);
+  const activeRoomTokenRef = useRef<string | null>(null);
+  activeRoomTokenRef.current = roomToken;
+  const [iceDiagnostics, setIceDiagnostics] = useState<IceServerDiagnostics | null>(null);
+  const [signalingStatus, setSignalingStatus] = useState<SignalingHealthSummary | null>(null);
+  const [webrtcDiagnostics, setWebrtcDiagnostics] = useState<WebRtcEngineDiagnostics | null>(null);
+  const [remoteAudioTelemetry, setRemoteAudioTelemetry] = useState<Record<string, RemoteAudioPlaybackTelemetry>>({});
+  const [remoteVideoTelemetry, setRemoteVideoTelemetry] = useState<Record<string, RemoteVideoRenderTelemetry>>({});
+  const meKeyRef = useRef('');
+  const localRoomSessionIdRef = useRef('');
+  const hasConnectedWsOnceRef = useRef(false);
+  const participantsRef = useRef<RoomParticipant[]>([]);
+  participantsRef.current = participants;
+  const [peerEpoch, setPeerEpoch] = useState(0);
   const stateRefreshTimerRef = useRef<number | null>(null);
+  const latestMediaStatesRef = useRef<
+    Record<
+      string,
+      {
+        isOnline: boolean;
+        audioEnabled: boolean;
+        videoEnabled: boolean;
+        screenSharing: boolean;
+        roomSessionId?: string;
+        connGen?: number;
+      }
+    >
+  >({});
+  const inRoomMediaInitAttemptedRef = useRef(false);
+  const mediaInitGenerationRef = useRef(0);
   const targetVideoKbpsRef = useRef(videoBitrateCapForDevice());
-  const lastStatsRef = useRef<{ bytes: number; at: number } | null>(null);
   const healthyStatsRef = useRef(0);
   const [remoteStreams, setRemoteStreams] = useState<Record<string, MediaStream>>({});
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const roomNoticeTimerRef = useRef<number | null>(null);
   const latestMediaRef = useRef({ micEnabled: true, camEnabled: true, audioOnly: false, screenSharing: false });
+  const watchedAudioTracksRef = useRef(new WeakSet<MediaStreamTrack>());
+  const watchLocalAudioTrack = useCallback((track: MediaStreamTrack) => {
+    if (watchedAudioTracksRef.current.has(track)) return;
+    watchedAudioTracksRef.current.add(track);
+    track.addEventListener('ended', () => {
+      // Ignore events from tracks that have already been replaced or removed.
+      if (!localStreamRef.current?.getAudioTracks().includes(track)) return;
+      setMicEnabled(false);
+      latestMediaRef.current = { ...latestMediaRef.current, micEnabled: false };
+      const ws = wsRef.current;
+      if (ws?.readyState === WebSocket.OPEN) {
+        try {
+          ws.send(JSON.stringify({
+            event: 'media:state',
+            payload: {
+              audioEnabled: false,
+              videoEnabled: latestMediaRef.current.camEnabled && !latestMediaRef.current.audioOnly,
+              screenSharing: latestMediaRef.current.screenSharing,
+            },
+          }));
+        } catch {
+          // The next websocket state reconciliation will publish the current media state.
+        }
+      }
+      const message = isFaRef.current
+        ? 'اتصال میکروفون قطع شد. برای فعال‌سازی دوباره، میکروفون را روشن کنید.'
+        : 'Microphone track ended. Turn the microphone on to reconnect it.';
+      setDeviceWarning(message);
+    }, { once: true });
+  }, []);
+  const stageContextRef = useRef<{ stageTab: StageTab; tileCount: number }>({ stageTab: 'video', tileCount: 1 });
+  const isFaRef = useRef(isFa);
+  const sessionIdRef = useRef(sessionId);
+  const roomFetchRef = useRef<((url: string, init?: RequestInit) => Promise<Response>) | null>(null);
 
   // Adaptive non-scrolling video frame measurement
   const cameraGridHostRef = useRef<HTMLDivElement | null>(null);
@@ -358,7 +477,9 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
   const [e2eeSasCode, setE2eeSasCode] = useState<string | null>(null);
   const [transportSasCode, setTransportSasCode] = useState('---');
   const [e2eeBusy, setE2eeBusy] = useState(false);
-  const [decryptedChatMap, setDecryptedChatMap] = useState<Record<string, { text: string; encrypted: boolean; locked: boolean }>>({});
+  const [decryptedChatMap, setDecryptedChatMap] = useState<
+    Record<string, { text: string; encrypted: boolean; locked: boolean }>
+  >({});
 
   useEffect(() => {
     void computeSessionTransportCode(sessionId).then(setTransportSasCode);
@@ -368,8 +489,6 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
     e2eeKeyRef.current = e2eeKey;
   }, [e2eeKey]);
 
-  // Incremental decryption cache: a 500-message room must not re-decrypt 500 messages
-  // when one new message arrives. Entries are keyed by id + body so edits re-decode.
   const decodedCacheRef = useRef<
     Map<string, { body: string; result: { text: string; encrypted: boolean; locked: boolean } }>
   >(new Map());
@@ -411,7 +530,6 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
         next[id] = entry.result;
       }
 
-      // Drop cache entries for messages no longer present, so long rooms do not grow.
       if (cache.size > chatMsgs.length * 2 + 50) {
         const liveIds = new Set(chatMsgs.map((m) => m.id));
         for (const id of cache.keys()) if (!liveIds.has(id)) cache.delete(id);
@@ -446,6 +564,113 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
     roomNoticeTimerRef.current = window.setTimeout(() => setRoomNotice(''), 4500);
   }, []);
 
+  const getRtcEngine = useCallback((): WebRtcRoomEngine => {
+    if (!rtcEngineRef.current) {
+      rtcEngineRef.current = new WebRtcRoomEngine({
+        sendWsSignal: (targetKey, signal, signalId) => {
+          const ws = wsRef.current;
+          if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+          try {
+            ws.send(JSON.stringify({ event: 'webrtc:signal', payload: { targetKey, signal, signalId } }));
+            return true;
+          } catch {
+            return false;
+          }
+        },
+        onRemoteStreamChange: (targetKey, stream) => {
+          setRemoteStreams((prev) => {
+            if (!stream) {
+              if (!prev[targetKey]) return prev;
+              const copy = { ...prev };
+              delete copy[targetKey];
+              return copy;
+            }
+            return { ...prev, [targetKey]: stream };
+          });
+        },
+        onPeerDiagnosticsUpdated: (snapshot) => {
+          setWebrtcDiagnostics(snapshot);
+        },
+        onRecoveryExhausted: () => {
+          console.warn('[LiveRoom] Peer media connection recovery exhausted after retries.');
+          if (canViewDiagnosticsRef.current) {
+            setRoomNotice(
+              isFaRef.current
+                ? 'ارتباط صوتی/تصویری با یکی از شرکت‌کنندگان برقرار نشد. وضعیت TURN و شبکه را در عیب‌یابی بررسی کنید.'
+                : 'Media connection to a participant failed after retries. Open Diagnostics to verify TURN/network.',
+            );
+          }
+        },
+        onRefreshIceServers: async () => {
+          const fetcher = roomFetchRef.current;
+          if (!fetcher) return null;
+          const resp = await fetcher(`/api/rooms/${sessionIdRef.current}/ice-servers`).catch(() => null);
+          if (!resp || !resp.ok) return null;
+          const data = await resp.json().catch(() => null);
+          if (data?.diagnostics) setIceDiagnostics(data.diagnostics as IceServerDiagnostics);
+          if (data?.signaling) setSignalingStatus(data.signaling as SignalingHealthSummary);
+          if (Array.isArray(data?.iceServers) && data.iceServers.length > 0) {
+            iceServersRef.current = data.iceServers as RTCIceServer[];
+            return iceServersRef.current;
+          }
+          return null;
+        },
+      });
+    }
+    return rtcEngineRef.current;
+  }, []);
+
+  const registerRemoteAudioElement = useCallback((participantKey: string, element: HTMLAudioElement | null) => {
+    if (element) remoteAudioElementsRef.current.set(participantKey, element);
+    else remoteAudioElementsRef.current.delete(participantKey);
+  }, []);
+
+  const updateRemoteAudioPlaybackState = useCallback((participantKey: string, blocked: boolean) => {
+    if (blocked) blockedRemoteAudioRef.current.add(participantKey);
+    else blockedRemoteAudioRef.current.delete(participantKey);
+    setAudioPlaybackBlocked(blockedRemoteAudioRef.current.size > 0);
+  }, []);
+
+  const resumeRemoteAudio = useCallback(async () => {
+    const entries = Array.from(remoteAudioElementsRef.current.entries());
+    const results = await Promise.allSettled(entries.map(([, element]) => element.play()));
+    results.forEach((result, index) => {
+      const participantKey = entries[index]?.[0];
+      if (!participantKey) return;
+      updateRemoteAudioPlaybackState(participantKey, result.status === 'rejected');
+    });
+  }, [updateRemoteAudioPlaybackState]);
+
+  const handleAudioTelemetryUpdate = useCallback(
+    (participantKey: string, telemetry: RemoteAudioPlaybackTelemetry | null) => {
+      setRemoteAudioTelemetry((prev) => {
+        if (!telemetry) {
+          if (!prev[participantKey]) return prev;
+          const copy = { ...prev };
+          delete copy[participantKey];
+          return copy;
+        }
+        return { ...prev, [participantKey]: telemetry };
+      });
+    },
+    [],
+  );
+
+  const handleVideoTelemetryUpdate = useCallback(
+    (participantKey: string, telemetry: RemoteVideoRenderTelemetry | null) => {
+      setRemoteVideoTelemetry((prev) => {
+        if (!telemetry) {
+          if (!prev[participantKey]) return prev;
+          const copy = { ...prev };
+          delete copy[participantKey];
+          return copy;
+        }
+        return { ...prev, [participantKey]: telemetry };
+      });
+    },
+    [],
+  );
+
   useEffect(() => {
     latestMediaRef.current = { micEnabled, camEnabled, audioOnly, screenSharing };
   }, [micEnabled, camEnabled, audioOnly, screenSharing]);
@@ -456,20 +681,26 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
     }
   }, [profile, displayName]);
 
-  // Cleanup all local media & WebRTC peers on unmount
+  useEffect(() => {
+    isFaRef.current = isFa;
+    sessionIdRef.current = sessionId;
+  }, [isFa, sessionId]);
+
   useEffect(() => {
     return () => {
       if (roomNoticeTimerRef.current) window.clearTimeout(roomNoticeTimerRef.current);
+      if (presenterViewEmitTimerRef.current) window.clearTimeout(presenterViewEmitTimerRef.current);
       localStreamRef.current?.getTracks().forEach((tr) => tr.stop());
       screenStreamRef.current?.getTracks().forEach((tr) => tr.stop());
       recordingFallbackStreamRef.current?.getTracks().forEach((tr) => tr.stop());
       aiStandaloneStreamRef.current?.getTracks().forEach((tr) => tr.stop());
-      peerConnectionsRef.current.forEach((pc) => pc.close());
-      peerConnectionsRef.current.clear();
+      rtcEngineRef.current?.dropAllPeers();
+      remoteAudioElementsRef.current.clear();
+      blockedRemoteAudioRef.current.clear();
+      pendingRemoteSignalsRef.current = [];
     };
   }, []);
 
-  // Fetch room info
   useEffect(() => {
     setInfoLoading(true);
     setInfoError('');
@@ -486,7 +717,28 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
       .finally(() => setInfoLoading(false));
   }, [sessionId]);
 
-  // Pre-join media preview & mic level meter
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.enumerateDevices) return;
+    let active = true;
+    const refreshDevices = async () => {
+      try {
+        const devs = await navigator.mediaDevices.enumerateDevices();
+        if (!active) return;
+        setAudioInputs(devs.filter((d) => d.kind === 'audioinput'));
+        setVideoInputs(devs.filter((d) => d.kind === 'videoinput'));
+        setAudioOutputs(devs.filter((d) => d.kind === 'audiooutput'));
+      } catch {
+        // ignore permission-restricted enumerateDevices errors
+      }
+    };
+    void refreshDevices();
+    navigator.mediaDevices.addEventListener?.('devicechange', refreshDevices);
+    return () => {
+      active = false;
+      navigator.mediaDevices.removeEventListener?.('devicechange', refreshDevices);
+    };
+  }, [roomToken]);
+
   useEffect(() => {
     if (roomToken) return;
     let active = true;
@@ -494,40 +746,83 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
     let rafId = 0;
 
     const startPreview = async () => {
+      if (typeof window !== 'undefined' && !window.isSecureContext) {
+        const detail = classifyMediaError(new Error('Insecure context'), 'both');
+        setDeviceWarning(isFa ? detail.userMessageFa : detail.userMessageEn);
+        return;
+      }
       if (!navigator.mediaDevices?.getUserMedia) {
         setDeviceWarning(
           isFa
-            ? 'مرورگرت اجازه‌ی دسترسی مستقیم به دوربین و میکروفون رو نمی‌ده.'
+            ? 'مرورگر دسترسی مستقیم به دوربین و میکروفون را پشتیبانی نمی‌کند.'
             : 'Browser media capture API is unavailable in this environment.',
         );
         return;
       }
+
+      let acquired: MediaStream | null = null;
+      let warningMsg = '';
+
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
+        acquired = await navigator.mediaDevices.getUserMedia({
           audio: audioConstraintsForDevice(selectedMicId),
           video: audioOnly ? false : cameraConstraintsForDevice(selectedCamId),
         });
-        if (!active) {
-          stream.getTracks().forEach((tr) => tr.stop());
+      } catch (err: unknown) {
+        // If combined audio+video fails (for example camera missing or busy), retry audio-only capture.
+        if (!audioOnly) {
+          try {
+            acquired = await navigator.mediaDevices.getUserMedia({
+              audio: audioConstraintsForDevice(selectedMicId),
+              video: false,
+            });
+            const camErr = classifyMediaError(err, 'video');
+            warningMsg = isFa ? camErr.userMessageFa : camErr.userMessageEn;
+          } catch (audioErr: unknown) {
+            const detail = classifyMediaError(audioErr, 'both');
+            if (active) setDeviceWarning(isFa ? detail.userMessageFa : detail.userMessageEn);
+            return;
+          }
+        } else {
+          const detail = classifyMediaError(err, 'audio');
+          if (active) setDeviceWarning(isFa ? detail.userMessageFa : detail.userMessageEn);
           return;
         }
-        localStreamRef.current?.getTracks().forEach((tr) => tr.stop());
-        localStreamRef.current = stream;
-        if (previewVideoRef.current) {
-          previewVideoRef.current.srcObject = stream;
-        }
-        setDeviceWarning('');
+      }
 
-        const devs = await navigator.mediaDevices.enumerateDevices();
-        if (active) {
-          setAudioInputs(devs.filter((d) => d.kind === 'audioinput'));
-          setVideoInputs(devs.filter((d) => d.kind === 'videoinput'));
-          setAudioOutputs(devs.filter((d) => d.kind === 'audiooutput'));
-        }
+      if (!active) {
+        acquired.getTracks().forEach((tr) => tr.stop());
+        return;
+      }
 
-        if (stream.getAudioTracks().length > 0) {
+      // Preserve user's intentional mute/cam-off toggles across device changes.
+      const mediaFlags = latestMediaRef.current;
+      acquired.getAudioTracks().forEach((tr) => {
+        tr.enabled = mediaFlags.micEnabled;
+        watchLocalAudioTrack(tr);
+      });
+      acquired.getVideoTracks().forEach((tr) => {
+        tr.enabled = mediaFlags.camEnabled && !mediaFlags.audioOnly;
+      });
+
+      localStreamRef.current?.getTracks().forEach((tr) => tr.stop());
+      localStreamRef.current = acquired;
+      if (previewVideoRef.current) {
+        previewVideoRef.current.srcObject = acquired;
+      }
+      setDeviceWarning(warningMsg);
+
+      const devs = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+      if (active && devs.length > 0) {
+        setAudioInputs(devs.filter((d) => d.kind === 'audioinput'));
+        setVideoInputs(devs.filter((d) => d.kind === 'videoinput'));
+        setAudioOutputs(devs.filter((d) => d.kind === 'audiooutput'));
+      }
+
+      if (acquired.getAudioTracks().length > 0 && typeof AudioContext !== 'undefined') {
+        try {
           audioCtx = new AudioContext();
-          const source = audioCtx.createMediaStreamSource(stream);
+          const source = audioCtx.createMediaStreamSource(acquired);
           const analyser = audioCtx.createAnalyser();
           analyser.fftSize = 256;
           source.connect(analyser);
@@ -536,8 +831,6 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
           const tick = () => {
             if (!active) return;
             const now = performance.now();
-            // 60 Hz React updates on a pre-join screen are pure waste; ~10 Hz is enough
-            // for a level meter and keeps weak devices responsive.
             if (now - lastPaint > 100) {
               lastPaint = now;
               analyser.getByteFrequencyData(dataArray);
@@ -547,21 +840,8 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
             rafId = requestAnimationFrame(tick);
           };
           tick();
-        }
-      } catch (err: unknown) {
-        const name = err instanceof Error ? err.name : '';
-        if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
-          setDeviceWarning(
-            isFa
-              ? 'دسترسی دوربین یا میکروفون بسته‌ست؛ مشکلی نیست، بدون تصویر هم می‌تونی بیای تو.'
-              : 'Camera or microphone permission was denied. You can join in listener mode.',
-          );
-        } else {
-          setDeviceWarning(
-            isFa
-              ? 'دوربین یا میکروفونی پیدا نکردم؛ بازم می‌تونی وارد اتاق بشی.'
-              : 'No active camera/microphone detected; you can still join.',
-          );
+        } catch {
+          // ignore AudioContext restriction on pre-join page
         }
       }
     };
@@ -573,14 +853,17 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
       if (rafId) cancelAnimationFrame(rafId);
       if (audioCtx) void audioCtx.close();
     };
-  }, [roomToken, selectedMicId, selectedCamId, audioOnly, isFa]);
+  }, [roomToken, selectedMicId, selectedCamId, audioOnly, isFa, watchLocalAudioTrack]);
 
-  // Attach local & screen streams safely across stage tab toggles
   useEffect(() => {
-    if (roomToken && localVideoRef.current && localStreamRef.current) {
-      if (localVideoRef.current.srcObject !== localStreamRef.current) {
-        localVideoRef.current.srcObject = localStreamRef.current;
+    const el = localVideoRef.current;
+    if (!el) return;
+    if (roomToken && camEnabled && !audioOnly && localStreamRef.current?.getVideoTracks().some((t) => t.readyState === 'live')) {
+      if (el.srcObject !== localStreamRef.current) {
+        el.srcObject = localStreamRef.current;
       }
+    } else if (el.srcObject !== null) {
+      el.srcObject = null;
     }
   }, [roomToken, stageTab, camEnabled, audioOnly, participants.length]);
 
@@ -592,24 +875,51 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
     }
   }, [roomToken, screenSharing, stageTab]);
 
-  // Auto-scroll chat when new messages arrive
   useEffect(() => {
     if (sidePanel === 'chat') {
       chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
   }, [chatMsgs.length, sidePanel]);
 
-  // Session elapsed clock
+  // Measure workspace row for layout clamping & responsive grid
   useEffect(() => {
-    if (!session?.startedAt) return;
-    const updateClock = () => {
-      const startMs = new Date(session.startedAt).getTime();
-      setElapsedSeconds(Math.max(0, Math.floor((Date.now() - startMs) / 1000)));
+    const host = workspaceRowRef.current;
+    if (!host) return;
+    const measure = () => {
+      const rect = host.getBoundingClientRect();
+      if (rect.width > 0) setWorkspaceWidthPx(rect.width);
+      if (rect.height > 0) setWorkspaceHeightPx(rect.height);
     };
-    updateClock();
-    const id = window.setInterval(updateClock, 1000);
-    return () => window.clearInterval(id);
-  }, [session?.startedAt]);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(host);
+    return () => ro.disconnect();
+  }, [roomToken, waitingInLobby]);
+
+  // Hardware release on unexpected tab/page close without invoking explicit /leave (triggers 15s grace window)
+  useEffect(() => {
+    if (!roomToken) return;
+    const handlePageHide = () => {
+      localStreamRef.current?.getTracks().forEach((tr) => {
+        try {
+          tr.stop();
+        } catch {
+          // ignore
+        }
+      });
+      screenStreamRef.current?.getTracks().forEach((tr) => {
+        try {
+          tr.stop();
+        } catch {
+          // ignore
+        }
+      });
+      recordingFallbackStreamRef.current?.getTracks().forEach((tr) => tr.stop());
+      aiStandaloneStreamRef.current?.getTracks().forEach((tr) => tr.stop());
+    };
+    window.addEventListener('pagehide', handlePageHide);
+    return () => window.removeEventListener('pagehide', handlePageHide);
+  }, [roomToken]);
 
   const roomFetch = useCallback(
     async (url: string, init: RequestInit = {}) => {
@@ -624,28 +934,83 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
     [roomToken],
   );
 
+  const syncAuthoritativePresentation = useCallback(
+    (nextSession: SessionRecord | null, switchTabIfDocumentChanged = false) => {
+      const nextView = resolvePresenterViewFromSession(nextSession);
+      const nextAssetId = nextView.assetId ?? null;
+      const prevAssetId = lastActiveDocAssetIdRef.current;
+
+      setPresenterView(nextView);
+
+      if (nextAssetId !== prevAssetId) {
+        lastActiveDocAssetIdRef.current = nextAssetId;
+        // Switching to a different PDF or ending a presentation returns to Follow Presenter cleanly.
+        setPdfViewMode('follow');
+        setLocalPdfView({
+          pageIndex: nextView.pageIndex,
+          zoom: nextView.zoom,
+          fitMode: nextView.fitMode,
+          viewportX: nextView.viewportX,
+          viewportY: nextView.viewportY,
+        });
+        if (switchTabIfDocumentChanged) {
+          if (nextAssetId) {
+            setActiveFilePreview(null);
+            setStageTab('file');
+          } else {
+            setStageTab((cur) => (cur === 'file' ? 'video' : cur));
+          }
+        } else if (nextAssetId && prevAssetId === null) {
+          // Joining mid-presentation automatically brings participant to the live document.
+          setStageTab('file');
+        }
+      }
+    },
+    [],
+  );
+
   const loadRoomState = useCallback(async () => {
-    if (!roomToken) return;
+    const requestToken = roomToken;
+    if (!requestToken) return;
     try {
       const resp = await roomFetch(`/api/rooms/${sessionId}/state`);
+      if (activeRoomTokenRef.current !== requestToken) return;
       if (resp.status === 403) {
-        setKickedMessage(isFa ? 'میزبان دسترسی‌ت به این اتاق رو بسته.' : 'Your access to this room was revoked.');
+        setKickedMessage(isFa ? 'میزبان دسترسی شما به این اتاق را مسدود کرد.' : 'Your access to this room was revoked.');
         return;
       }
       if (!resp.ok) return;
       const data = await resp.json();
+      if (activeRoomTokenRef.current !== requestToken) return;
       if (data.waiting) {
         setWaitingInLobby(true);
         setSession(data.session);
         setOrgMeta(data.organization);
         setMe(data.me);
+        setRoomStateReady(true);
         return;
       }
       setWaitingInLobby(false);
       setSession(data.session);
+      syncAuthoritativePresentation(data.session, false);
       setOrgMeta(data.organization);
       setMe(data.me);
-      setParticipants(data.participants || []);
+      if (data.me?.roomSessionId && data.me.roomSessionId !== localRoomSessionIdRef.current) {
+        localRoomSessionIdRef.current = data.me.roomSessionId;
+        getRtcEngine().setLocalRoomSessionId(data.me.roomSessionId);
+      }
+      const incomingParticipants = (data.participants || []) as RoomParticipant[];
+      const cachedStates = latestMediaStatesRef.current;
+      setParticipants(
+        incomingParticipants.map((p) => {
+          const cached = cachedStates[p.participantKey];
+          if (cached && !p.isOnline && cached.isOnline) {
+            return { ...p, ...cached };
+          }
+          return p;
+        }),
+      );
+      setRoomStateReady(true);
       setWbOps(data.whiteboardOps || []);
       setChatMsgs(data.chat || []);
       setQaList(data.qa || []);
@@ -657,84 +1022,100 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
     } catch (err) {
       console.error('loadRoomState error:', err);
     }
-  }, [roomToken, roomFetch, sessionId, isFa]);
+  }, [roomToken, roomFetch, sessionId, isFa, syncAuthoritativePresentation, getRtcEngine]);
 
-  // WebRTC Peer helper
-  const createOrGetPeer = useCallback(
-    (targetKey: string, initiator: boolean) => {
-      const existing = peerConnectionsRef.current.get(targetKey);
-      if (existing) return existing;
-      const useEncodedFrames = Boolean(e2eeKeyRef.current && supportsEncodedMediaTransforms());
-      const rtcConfig: RTCConfiguration & { encodedInsertableStreams?: boolean } = useEncodedFrames
-        ? { ...ICE_SERVERS, encodedInsertableStreams: true }
-        : ICE_SERVERS;
-      const pc = new RTCPeerConnection(rtcConfig);
-      peerConnectionsRef.current.set(targetKey, pc);
-
-      if (localStreamRef.current) {
-        for (const track of localStreamRef.current.getTracks()) {
-          const sender = pc.addTrack(track, localStreamRef.current);
-          if (useEncodedFrames && e2eeKeyRef.current) {
-            attachEncodedSenderTransform(sender, e2eeKeyRef.current);
-          }
-        }
-      }
-
-      pc.onicecandidate = (e) => {
-        if (e.candidate && wsRef.current?.readyState === WebSocket.OPEN) {
-          wsRef.current.send(
-            JSON.stringify({
-              event: 'webrtc:signal',
-              payload: { targetKey, signal: { type: 'candidate', candidate: e.candidate } },
-            }),
-          );
-        }
-      };
-
-      pc.ontrack = (e) => {
-        if (useEncodedFrames && e2eeKeyRef.current && e.receiver) {
-          attachEncodedReceiverTransform(e.receiver, e2eeKeyRef.current);
-        }
-        const [stream] = e.streams;
-        if (stream) {
-          setRemoteStreams((prev) => ({ ...prev, [targetKey]: stream }));
-        }
-      };
-
-      if (initiator) {
-        void pc.createOffer().then(async (offer) => {
-          await pc.setLocalDescription(offer);
-          if (wsRef.current?.readyState === WebSocket.OPEN) {
-            wsRef.current.send(
-              JSON.stringify({
-                event: 'webrtc:signal',
-                payload: { targetKey, signal: { type: 'sdp', description: pc.localDescription } },
-              }),
-            );
-          }
-        });
-      }
-
-      return pc;
-    },
-    [],
+  const activePresentationAsset = useMemo(
+    () => assets.find((asset) => asset.id === session?.activeDocumentAssetId && asset.mimeType === 'application/pdf') ?? null,
+    [assets, session?.activeDocumentAssetId],
   );
 
-  // WebSocket lifecycle with bounded exponential retry
   useEffect(() => {
-    if (!roomToken) return;
+    let cancelled = false;
+    const assetId = session?.activeDocumentAssetId;
+    if (!assetId || !activePresentationAsset || activePresentationAsset.visibility !== 'room_shared') {
+      setPresentationUrl(null);
+      setPresentationUrlError('');
+      return;
+    }
+    setPresentationUrl(null);
+    setPresentationUrlError('');
+    void roomFetch(`/api/rooms/${sessionId}/files/${assetId}/view-url`)
+      .then(async (response) => {
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok || !payload.url) {
+          throw new Error(payload.error || (isFa ? 'دریافت فایل ارائه ناموفق بود.' : 'Unable to load presentation file.'));
+        }
+        if (!cancelled) setPresentationUrl(String(payload.url));
+      })
+      .catch((error) => {
+        if (!cancelled) setPresentationUrlError(error instanceof Error ? error.message : 'Unable to load PDF.');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [session?.activeDocumentAssetId, activePresentationAsset, roomFetch, sessionId, isFa]);
+
+  useEffect(() => {
+    roomFetchRef.current = roomFetch;
+  }, [roomFetch]);
+
+  useEffect(() => {
+    const key = me?.participantKey ?? '';
+    meKeyRef.current = key;
+    const engine = getRtcEngine();
+    engine.setIdentity(key, me?.breakoutRoomId ?? null);
+    if (key && iceServersReadyRef.current && pendingRemoteSignalsRef.current.length > 0) {
+      const queued = pendingRemoteSignalsRef.current.splice(0);
+      for (const item of queued) {
+        engine.handleRemoteSignal(item.fromKey, item.signal);
+      }
+    }
+  }, [me?.participantKey, me?.breakoutRoomId, getRtcEngine]);
+
+  useEffect(() => {
+    getRtcEngine().setE2eeKey(e2eeKey);
+  }, [e2eeKey, getRtcEngine]);
+
+  useEffect(() => {
+    setRoomStateReady(false);
+    if (!roomToken) {
+      setParticipants([]);
+      latestMediaStatesRef.current = {};
+      return;
+    }
     let closedByUser = false;
+    explicitLeaveRef.current = false;
+    hasConnectedWsOnceRef.current = false;
 
     const connectWs = () => {
+      if (explicitLeaveRef.current || closedByUser) return;
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const url = `${protocol}//${window.location.host}/ws?token=${encodeURIComponent(roomToken)}`;
       setWsStatus(reconnectAttemptRef.current > 0 ? 'reconnecting' : 'connecting');
       const ws = new WebSocket(url);
       wsRef.current = ws;
+      let hasReconciledMediaState = false;
+
+      if (heartbeatTimerRef.current) {
+        window.clearInterval(heartbeatTimerRef.current);
+        heartbeatTimerRef.current = null;
+      }
 
       ws.onopen = () => {
+        const wasReconnect = hasConnectedWsOnceRef.current || reconnectAttemptRef.current > 0;
+        hasConnectedWsOnceRef.current = true;
         reconnectAttemptRef.current = 0;
         setWsStatus('connected');
+        const engine = getRtcEngine();
+        engine.setStreams(localStreamRef.current, screenStreamRef.current);
+        engine.setWsConnected(true);
+        if (wasReconnect) {
+          engine.recordLifecycleEvent('participant_reconnected', {
+            targetKey: meKeyRef.current || undefined,
+            roomSessionId: localRoomSessionIdRef.current || undefined,
+            detail: 'ws_reconnected',
+          });
+        }
         const currentMedia = latestMediaRef.current;
         ws.send(
           JSON.stringify({
@@ -746,6 +1127,15 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
             },
           }),
         );
+        heartbeatTimerRef.current = window.setInterval(() => {
+          if (ws.readyState === WebSocket.OPEN && (typeof document === 'undefined' || !document.hidden)) {
+            try {
+              ws.send(JSON.stringify({ event: 'presence:ping', payload: {} }));
+            } catch {
+              // ignore
+            }
+          }
+        }, 15_000);
         void loadRoomState();
       };
 
@@ -754,16 +1144,58 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
           const msg = JSON.parse(ev.data) as { event: string; payload: Record<string, unknown> };
           switch (msg.event) {
             case 'presence:update': {
+              if (!hasReconciledMediaState && ws.readyState === WebSocket.OPEN) {
+                hasReconciledMediaState = true;
+                const currentMedia = latestMediaRef.current;
+                ws.send(
+                  JSON.stringify({
+                    event: 'media:state',
+                    payload: {
+                      audioEnabled: currentMedia.micEnabled,
+                      videoEnabled: currentMedia.camEnabled && !currentMedia.audioOnly,
+                      screenSharing: currentMedia.screenSharing,
+                    },
+                  }),
+                );
+              }
               const states = (msg.payload['mediaStates'] || {}) as Record<
                 string,
-                { isOnline: boolean; audioEnabled: boolean; videoEnabled: boolean; screenSharing: boolean }
+                {
+                  isOnline: boolean;
+                  audioEnabled: boolean;
+                  videoEnabled: boolean;
+                  screenSharing: boolean;
+                  roomSessionId?: string;
+                  connGen?: number;
+                }
               >;
+              latestMediaStatesRef.current = states;
+              let needStateRefresh = false;
+              const existingMap = new Map(participantsRef.current.map((p) => [p.participantKey, p]));
+              for (const [k, st] of Object.entries(states)) {
+                const existing = existingMap.get(k);
+                if (
+                  st?.isOnline &&
+                  (!existing ||
+                    existing.status !== 'joined' ||
+                    (st.roomSessionId && existing.roomSessionId && st.roomSessionId !== existing.roomSessionId))
+                ) {
+                  needStateRefresh = true;
+                  break;
+                }
+              }
               setParticipants((prev) =>
                 prev.map((p) => {
                   const s = states[p.participantKey];
                   return s ? { ...p, ...s } : { ...p, isOnline: false };
                 }),
               );
+              if (needStateRefresh && stateRefreshTimerRef.current === null) {
+                stateRefreshTimerRef.current = window.setTimeout(() => {
+                  stateRefreshTimerRef.current = null;
+                  void loadRoomState();
+                }, 120);
+              }
               break;
             }
             case 'participants:changed':
@@ -771,8 +1203,6 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
             case 'polls:changed':
             case 'breakouts:changed':
             case 'assets:changed': {
-              // A burst of these events (e.g. host edits a poll) is coalesced into one
-              // state fetch instead of one full fetch per event.
               if (stateRefreshTimerRef.current === null) {
                 stateRefreshTimerRef.current = window.setTimeout(() => {
                   stateRefreshTimerRef.current = null;
@@ -798,9 +1228,77 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
               setChatMsgs((prev) => prev.map((m) => (m.id === id ? { ...m, deleted: true, body: '' } : m)));
               break;
             }
+            case 'presentation:state': {
+              const assetId = typeof msg.payload['assetId'] === 'string' ? msg.payload['assetId'] : null;
+              const pageIndex = Math.max(0, Math.min(499, Number(msg.payload['pageIndex'] ?? 0) || 0));
+              const view = (msg.payload['view'] as PresenterDocumentView | null | undefined) ?? null;
+              setSession((prev) => {
+                if (!prev) return prev;
+                const updated: SessionRecord = {
+                  ...prev,
+                  activeDocumentAssetId: assetId,
+                  activeDocumentPage: pageIndex,
+                  activeDocumentView: view,
+                };
+                syncAuthoritativePresentation(updated, false);
+                return updated;
+              });
+              break;
+            }
+            case 'presentation:changed': {
+              const assetId = typeof msg.payload['assetId'] === 'string' ? msg.payload['assetId'] : null;
+              const pageIndex = Math.max(0, Math.min(499, Number(msg.payload['pageIndex'] ?? 0) || 0));
+              const view = (msg.payload['view'] as PresenterDocumentView | null | undefined) ?? null;
+              setSession((prev) => {
+                if (!prev) return prev;
+                const updated: SessionRecord = {
+                  ...prev,
+                  activeDocumentAssetId: assetId,
+                  activeDocumentPage: pageIndex,
+                  activeDocumentView: view,
+                };
+                syncAuthoritativePresentation(updated, true);
+                return updated;
+              });
+              setActiveFilePreview(null);
+              if (assetId) setStageTab('file');
+              else setStageTab('video');
+              break;
+            }
+            case 'presentation:page': {
+              const assetId = String(msg.payload['assetId'] || '');
+              const pageIndex = Math.max(0, Math.min(499, Number(msg.payload['pageIndex'] ?? 0) || 0));
+              const view = (msg.payload['view'] as PresenterDocumentView | null | undefined) ?? null;
+              setSession((prev) => {
+                if (!prev || prev.activeDocumentAssetId !== assetId) return prev;
+                const updated: SessionRecord = {
+                  ...prev,
+                  activeDocumentPage: pageIndex,
+                  activeDocumentView: view ?? prev.activeDocumentView,
+                };
+                setPresenterView(resolvePresenterViewFromSession(updated));
+                return updated;
+              });
+              break;
+            }
+            case 'presentation:view': {
+              const view = msg.payload as unknown as PresenterDocumentView;
+              if (!view?.assetId) break;
+              setSession((prev) => {
+                if (!prev || prev.activeDocumentAssetId !== view.assetId) return prev;
+                const updated: SessionRecord = {
+                  ...prev,
+                  activeDocumentPage: view.pageIndex,
+                  activeDocumentView: view,
+                };
+                setPresenterView(resolvePresenterViewFromSession(updated));
+                return updated;
+              });
+              break;
+            }
             case 'wb:op': {
               const op = msg.payload as unknown as WhiteboardOp;
-              setWbOps((prev) => (prev.some((o) => o.seq === op.seq) ? prev : [...prev, op]));
+              setWbOps((prev) => (prev.some((o) => o.id === op.id) ? prev : [...prev, op]));
               setRemoteDrafts((prev) => {
                 if (!prev[op.authorKey]) return prev;
                 const copy = { ...prev };
@@ -871,7 +1369,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
                   tr.enabled = false;
                 });
                 setMicEnabled(false);
-                setRoomNotice(isFa ? 'میزبان میکروفونت رو بست.' : 'Your microphone was muted by the host.');
+                setRoomNotice(isFa ? 'میزبان میکروفون شما را بست.' : 'Your microphone was muted by the host.');
               }
               void loadRoomState();
               break;
@@ -879,11 +1377,26 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
             case 'moderation:force_cam': {
               const disabled = Boolean(msg.payload['disabled']);
               if (disabled) {
-                localStreamRef.current?.getVideoTracks().forEach((tr) => {
-                  tr.enabled = false;
-                });
                 setCamEnabled(false);
-                setRoomNotice(isFa ? 'میزبان دوربینت رو بست.' : 'Your camera was disabled by the host.');
+                if (!latestMediaRef.current.screenSharing) {
+                  void getRtcEngine().syncOutgoingTrack('video', null, localStreamRef.current);
+                }
+                if (localStreamRef.current) {
+                  for (const tr of localStreamRef.current.getVideoTracks()) {
+                    try {
+                      tr.stop();
+                    } catch {
+                      // ignore
+                    }
+                    try {
+                      localStreamRef.current.removeTrack(tr);
+                    } catch {
+                      // ignore
+                    }
+                  }
+                }
+                if (localVideoRef.current) localVideoRef.current.srcObject = null;
+                setRoomNotice(isFa ? 'میزبان دوربین شما را بست.' : 'Your camera was disabled by the host.');
               }
               void loadRoomState();
               break;
@@ -894,37 +1407,109 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
               setKickedMessage(
                 msg.event === 'room:closed'
                   ? isFa
-                    ? 'جلسه تموم شد. مرسی که بودی!'
+                    ? 'جلسه به پایان رسید.'
                     : 'The session has ended.'
                   : isFa
-                    ? 'از اتاق خارج شدی.'
+                    ? 'از اتاق خارج شدید.'
                     : 'You were removed from this room.',
               );
               break;
             }
+            case 'breakout:sync': {
+              void loadRoomState();
+              break;
+            }
             case 'webrtc:signal': {
               const fromKey = String(msg.payload['fromKey'] || '');
-              const sig = msg.payload['signal'] as {
-                type: string;
-                description?: RTCSessionDescriptionInit;
-                candidate?: RTCIceCandidateInit;
-              };
+              const sig = msg.payload['signal'] as RoomRtcSignal | undefined;
+              const signalId = typeof msg.payload['signalId'] === 'string' ? msg.payload['signalId'] : undefined;
+              const fromSessionId =
+                typeof msg.payload['fromSessionId'] === 'string' ? msg.payload['fromSessionId'] : undefined;
               if (!fromKey || !sig) break;
-              const pc = createOrGetPeer(fromKey, false);
-              if (sig.type === 'sdp' && sig.description) {
-                await pc.setRemoteDescription(new RTCSessionDescription(sig.description));
-                if (sig.description.type === 'offer') {
-                  const ans = await pc.createAnswer();
-                  await pc.setLocalDescription(ans);
-                  ws.send(
-                    JSON.stringify({
-                      event: 'webrtc:signal',
-                      payload: { targetKey: fromKey, signal: { type: 'sdp', description: pc.localDescription } },
-                    }),
-                  );
+              const enriched: RoomRtcSignal = {
+                ...sig,
+                ...(signalId && !sig.signalId ? { signalId } : {}),
+                ...(fromSessionId && !sig.fromSessionId ? { fromSessionId } : {}),
+              };
+              if (!iceServersReadyRef.current || !meKeyRef.current) {
+                pendingRemoteSignalsRef.current.push({ fromKey, signal: enriched });
+              } else {
+                getRtcEngine().handleRemoteSignal(fromKey, enriched);
+              }
+              break;
+            }
+            case 'webrtc:signal_ack': {
+              const signalId = String(msg.payload['signalId'] || '');
+              if (signalId) getRtcEngine().handleSignalAck(signalId);
+              break;
+            }
+            case 'webrtc:signal_rejected': {
+              const targetKey = String(msg.payload['targetKey'] || '');
+              const signalId = String(msg.payload['signalId'] || '');
+              const reason = String(msg.payload['reason'] || 'rejected');
+              getRtcEngine().handleSignalRejected(targetKey, signalId, reason);
+              break;
+            }
+            case 'peer:joined': {
+              const joinedKey = String(msg.payload['participantKey'] || '');
+              const joinedSessionId =
+                typeof msg.payload['roomSessionId'] === 'string' ? msg.payload['roomSessionId'] : undefined;
+              const joinedConnGen =
+                typeof msg.payload['connGen'] === 'number' ? msg.payload['connGen'] : undefined;
+              const joinedBreakout =
+                msg.payload['breakoutRoomId'] === undefined
+                  ? undefined
+                  : (msg.payload['breakoutRoomId'] as string | null);
+              if (joinedKey) {
+                getRtcEngine().handlePeerJoined(joinedKey, joinedSessionId, joinedConnGen);
+                const knownPeer = participantsRef.current.some((p) => p.participantKey === joinedKey);
+                setParticipants((prev) =>
+                  prev.map((p) =>
+                    p.participantKey === joinedKey
+                      ? {
+                          ...p,
+                          status: 'joined',
+                          isOnline: true,
+                          connectionStatus: 'connected',
+                          ...(joinedSessionId ? { roomSessionId: joinedSessionId } : {}),
+                          ...(joinedConnGen !== undefined ? { connGen: joinedConnGen } : {}),
+                          ...(joinedBreakout !== undefined ? { breakoutRoomId: joinedBreakout } : {}),
+                        }
+                      : p,
+                  ),
+                );
+                if (!knownPeer && stateRefreshTimerRef.current === null) {
+                  stateRefreshTimerRef.current = window.setTimeout(() => {
+                    stateRefreshTimerRef.current = null;
+                    void loadRoomState();
+                  }, 60);
                 }
-              } else if (sig.type === 'candidate' && sig.candidate) {
-                await pc.addIceCandidate(new RTCIceCandidate(sig.candidate));
+                setPeerEpoch((n) => n + 1);
+              }
+              break;
+            }
+            case 'peer:left': {
+              const leftKey = String(msg.payload['participantKey'] || '');
+              const leftSessionId =
+                typeof msg.payload['roomSessionId'] === 'string' ? msg.payload['roomSessionId'] : undefined;
+              const leftConnGen =
+                typeof msg.payload['connGen'] === 'number' ? msg.payload['connGen'] : undefined;
+              const leftReason = typeof msg.payload['reason'] === 'string' ? msg.payload['reason'] : undefined;
+              if (leftKey) {
+                getRtcEngine().handlePeerLeft(leftKey, leftSessionId, leftConnGen, leftReason);
+                setParticipants((prev) =>
+                  prev.map((p) => {
+                    if (p.participantKey !== leftKey) return p;
+                    if (leftSessionId && p.roomSessionId && p.roomSessionId !== leftSessionId) {
+                      return p;
+                    }
+                    if (leftReason === 'reconnecting') {
+                      return { ...p, isOnline: false, connectionStatus: 'reconnecting' };
+                    }
+                    return { ...p, status: 'left', isOnline: false, connectionStatus: 'offline' };
+                  }),
+                );
+                setPeerEpoch((n) => n + 1);
               }
               break;
             }
@@ -934,15 +1519,54 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
         }
       };
 
-      ws.onclose = () => {
-        if (closedByUser) {
+      ws.onclose = (ev) => {
+        if (heartbeatTimerRef.current) {
+          window.clearInterval(heartbeatTimerRef.current);
+          heartbeatTimerRef.current = null;
+        }
+        const engine = getRtcEngine();
+        engine.setWsConnected(false);
+
+        const nonRetryableCodes = new Set([4000, 4001, 4002, 4003, 4009]);
+        if (nonRetryableCodes.has(ev.code)) {
+          closedByUser = true;
+          engine.dropAllPeers();
+          setWsStatus('disconnected');
+          if (ev.code === 4009) {
+            localStreamRef.current?.getTracks().forEach((tr) => tr.stop());
+            screenStreamRef.current?.getTracks().forEach((tr) => tr.stop());
+            if (!explicitLeaveRef.current) {
+              setKickedMessage(
+                isFa
+                  ? 'این جلسه در تب یا ورود جدیدتری باز شد.'
+                  : 'This session was opened in a newer tab or rejoin.',
+              );
+            }
+          } else if ((ev.code === 4002 || ev.code === 4003) && !explicitLeaveRef.current) {
+            setKickedMessage(
+              ev.reason === 'Participant left'
+                ? isFa
+                  ? 'از اتاق خارج شدید.'
+                  : 'You have left this room.'
+                : isFa
+                  ? 'نشست اتاق منقضی یا بسته شد.'
+                  : 'Your room session expired or ended.',
+            );
+          }
+          return;
+        }
+
+        if (closedByUser || explicitLeaveRef.current) {
           setWsStatus('disconnected');
           return;
         }
-        if (reconnectAttemptRef.current < 5) {
+
+        // Drop peers cleanly during transient disconnect so reconnection triggers fresh negotiation on open.
+        engine.dropAllPeers();
+        if (reconnectAttemptRef.current < 12) {
           reconnectAttemptRef.current += 1;
           setWsStatus('reconnecting');
-          const delay = Math.min(8000, 1000 * 2 ** (reconnectAttemptRef.current - 1));
+          const delay = Math.min(10_000, 1000 * 2 ** (reconnectAttemptRef.current - 1));
           reconnectTimerRef.current = window.setTimeout(connectWs, delay);
         } else {
           setWsStatus('disconnected');
@@ -954,6 +1578,11 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
 
     return () => {
       closedByUser = true;
+      getRtcEngine().setWsConnected(false);
+      if (heartbeatTimerRef.current) {
+        window.clearInterval(heartbeatTimerRef.current);
+        heartbeatTimerRef.current = null;
+      }
       if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
       if (stateRefreshTimerRef.current) {
         window.clearTimeout(stateRefreshTimerRef.current);
@@ -961,134 +1590,299 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
       }
       wsRef.current?.close();
     };
-  }, [roomToken, loadRoomState, createOrGetPeer, isFa]);
+  }, [roomToken, loadRoomState, getRtcEngine, isFa, syncAuthoritativePresentation]);
 
-  // Initiate WebRTC peer connections and prune disconnected participants cleanly
+  // Initiate & prune WebRTC peer connections cleanly via deterministic engine
   useEffect(() => {
-    if (!roomToken || waitingInLobby || !me || wsStatus !== 'connected') return;
-    const activeOnlineKeys = new Set(
-      participants.filter((p) => p.status === 'joined' && p.isOnline && p.participantKey !== me.participantKey).map((p) => p.participantKey),
+    const myKey = me?.participantKey;
+    const engine = getRtcEngine();
+    engine.setStreams(localStreamRef.current, screenStreamRef.current);
+    const ready = Boolean(roomToken && !waitingInLobby && me && myKey && iceServersReady && wsStatus === 'connected' && roomStateReady);
+    if (!ready) {
+      if (!roomToken || waitingInLobby) engine.dropAllPeers();
+      return;
+    }
+    engine.syncPeers(
+      participants.map((p) => ({
+        participantKey: p.participantKey,
+        breakoutRoomId: p.breakoutRoomId ?? null,
+        status: p.status,
+        isOnline: p.isOnline,
+        roomSessionId: p.roomSessionId,
+        connGen: p.connGen,
+      })),
+      true,
     );
+  }, [roomToken, waitingInLobby, me, iceServersReady, wsStatus, roomStateReady, participants, getRtcEngine, peerEpoch]);
 
-    peerConnectionsRef.current.forEach((pc, key) => {
-      if (!activeOnlineKeys.has(key)) {
-        pc.close();
-        peerConnectionsRef.current.delete(key);
-        setRemoteStreams((prev) => {
-          if (!prev[key]) return prev;
-          const copy = { ...prev };
-          delete copy[key];
-          return copy;
-        });
+  // Recover missing local media independently. A live video track must never hide a missing microphone (or vice versa).
+  useEffect(() => {
+    if (!roomToken) {
+      inRoomMediaInitAttemptedRef.current = false;
+      return;
+    }
+    if (waitingInLobby || inRoomMediaInitAttemptedRef.current) return;
+
+    const attemptId = ++mediaInitGenerationRef.current;
+    let cancelled = false;
+    let completed = false;
+    const flags = latestMediaRef.current;
+    const wantsVideo = flags.camEnabled && !flags.audioOnly;
+
+    const getLiveTrack = (kind: 'audio' | 'video') =>
+      localStreamRef.current?.getTracks().find((track) => track.kind === kind && track.readyState === 'live') ?? null;
+
+    const publishMicUnavailable = () => {
+      setMicEnabled(false);
+      latestMediaRef.current = { ...latestMediaRef.current, micEnabled: false };
+      const ws = wsRef.current;
+      if (ws?.readyState === WebSocket.OPEN) {
+        try {
+          ws.send(JSON.stringify({
+            event: 'media:state',
+            payload: {
+              audioEnabled: false,
+              videoEnabled: latestMediaRef.current.camEnabled && !latestMediaRef.current.audioOnly,
+              screenSharing: latestMediaRef.current.screenSharing,
+            },
+          }));
+        } catch {
+          // The local UI still reflects the unavailable microphone; WebSocket state will reconcile later.
+        }
       }
+    };
+
+    const bootstrapInRoomMedia = async () => {
+      const existingAudio = getLiveTrack('audio');
+      const existingVideo = getLiveTrack('video');
+      const needsAudio = !existingAudio;
+      const needsVideo = wantsVideo && !existingVideo;
+
+      // Reuse valid tracks, but still reconcile them with the RTC engine. This repairs peers
+      // created just before media capture completed without reacquiring healthy hardware.
+      if (!needsAudio && !needsVideo) {
+        inRoomMediaInitAttemptedRef.current = true;
+        const currentStream = localStreamRef.current;
+        if (currentStream) {
+          const engine = getRtcEngine();
+          // Keep the real MediaStreamTrack flags aligned with the user's current controls.
+          if (existingAudio) {
+            existingAudio.enabled = flags.micEnabled;
+            watchLocalAudioTrack(existingAudio);
+          }
+          if (existingVideo) existingVideo.enabled = flags.camEnabled && !flags.audioOnly;
+          engine.setStreams(currentStream, screenStreamRef.current);
+          if (existingAudio) await engine.syncOutgoingTrack('audio', existingAudio, currentStream);
+          if (existingVideo && !flags.screenSharing) await engine.syncOutgoingTrack('video', existingVideo, currentStream);
+        }
+        completed = true;
+        return;
+      }
+
+      if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+        inRoomMediaInitAttemptedRef.current = false;
+        if (needsAudio) {
+          publishMicUnavailable();
+          const detail = classifyMediaError(new Error('Unsupported'), 'audio');
+          setDeviceWarning(isFaRef.current ? detail.userMessageFa : detail.userMessageEn);
+        }
+        completed = true;
+        return;
+      }
+
+      inRoomMediaInitAttemptedRef.current = true;
+      let acquired: MediaStream | null = null;
+      const warnings: string[] = [];
+      const request = {
+        audio: needsAudio ? audioConstraintsForDevice(selectedMicId) : false,
+        video: needsVideo ? cameraConstraintsForDevice(selectedCamId) : false,
+      };
+
+      try {
+        acquired = await navigator.mediaDevices.getUserMedia(request);
+      } catch (primaryError: unknown) {
+        if (needsAudio && needsVideo) {
+          // Preserve audio as the first fallback: a failed camera must not prevent voice participation.
+          try {
+            acquired = await navigator.mediaDevices.getUserMedia({
+              audio: audioConstraintsForDevice(selectedMicId),
+              video: false,
+            });
+            const cameraError = classifyMediaError(primaryError, 'video');
+            warnings.push(isFaRef.current ? cameraError.userMessageFa : cameraError.userMessageEn);
+          } catch (audioError: unknown) {
+            // If the microphone cannot be acquired, still attempt camera-only media so the user
+            // can participate visually while receiving a clear microphone-unavailable state.
+            try {
+              acquired = await navigator.mediaDevices.getUserMedia({
+                audio: false,
+                video: cameraConstraintsForDevice(selectedCamId),
+              });
+              const audioDetail = classifyMediaError(audioError, 'audio');
+              warnings.push(isFaRef.current ? audioDetail.userMessageFa : audioDetail.userMessageEn);
+            } catch {
+              const detail = classifyMediaError(audioError, 'audio');
+              if (!cancelled) {
+                publishMicUnavailable();
+                setDeviceWarning(isFaRef.current ? detail.userMessageFa : detail.userMessageEn);
+              }
+            }
+          }
+        } else if (needsAudio) {
+          const detail = classifyMediaError(primaryError, 'audio');
+          if (!cancelled) {
+            publishMicUnavailable();
+            setDeviceWarning(isFaRef.current ? detail.userMessageFa : detail.userMessageEn);
+          }
+        } else if (needsVideo) {
+          const detail = classifyMediaError(primaryError, 'video');
+          warnings.push(isFaRef.current ? detail.userMessageFa : detail.userMessageEn);
+        }
+      }
+
+      if (cancelled || mediaInitGenerationRef.current !== attemptId) {
+        acquired?.getTracks().forEach((track) => track.stop());
+        return;
+      }
+
+      if (!acquired) {
+        inRoomMediaInitAttemptedRef.current = false;
+        if (needsAudio) publishMicUnavailable();
+        completed = true;
+        return;
+      }
+
+      const currentFlags = latestMediaRef.current;
+      acquired.getAudioTracks().forEach((track) => {
+        track.enabled = currentFlags.micEnabled;
+        watchLocalAudioTrack(track);
+      });
+      acquired.getVideoTracks().forEach((track) => {
+        track.enabled = currentFlags.camEnabled && !currentFlags.audioOnly;
+      });
+
+      // Merge newly acquired tracks with healthy tracks of the other kind. Never stop a
+      // working camera just because the microphone needed to be reacquired (or vice versa).
+      const acquiredKinds = new Set(acquired.getTracks().map((track) => track.kind));
+      const previousTracks = localStreamRef.current?.getTracks() ?? [];
+      const preservedTracks: MediaStreamTrack[] = [];
+      for (const oldTrack of previousTracks) {
+        if (oldTrack.readyState === 'live' && !acquiredKinds.has(oldTrack.kind)) {
+          preservedTracks.push(oldTrack);
+        } else {
+          try { oldTrack.stop(); } catch { /* already ended */ }
+        }
+      }
+
+      const mergedStream = new MediaStream([...preservedTracks, ...acquired.getTracks()]);
+      localStreamRef.current = mergedStream;
+      if (localVideoRef.current) {
+        const hasVisibleVideo = mergedStream.getVideoTracks().some((track) => track.readyState === 'live' && track.enabled);
+        localVideoRef.current.srcObject = hasVisibleVideo ? mergedStream : null;
+      }
+      if (warnings.length > 0) setDeviceWarning(warnings.join(' '));
+      else setDeviceWarning('');
+
+      const engine = getRtcEngine();
+      engine.setStreams(mergedStream, screenStreamRef.current);
+      const audioTrack = mergedStream.getAudioTracks().find((track) => track.readyState === 'live') ?? null;
+      const videoTrack = mergedStream.getVideoTracks().find((track) => track.readyState === 'live') ?? null;
+      if (audioTrack) await engine.syncOutgoingTrack('audio', audioTrack, mergedStream);
+      if (videoTrack && !currentFlags.screenSharing) await engine.syncOutgoingTrack('video', videoTrack, mergedStream);
+
+      if (!audioTrack) publishMicUnavailable();
+      completed = true;
+    };
+
+    void bootstrapInRoomMedia().catch((error: unknown) => {
+      if (cancelled || mediaInitGenerationRef.current !== attemptId) return;
+      inRoomMediaInitAttemptedRef.current = false;
+      const detail = classifyMediaError(error, 'audio');
+      setDeviceWarning(isFaRef.current ? detail.userMessageFa : detail.userMessageEn);
     });
 
-    for (const p of participants) {
-      if (
-        p.status === 'joined' &&
-        p.isOnline &&
-        p.participantKey !== me.participantKey &&
-        me.participantKey < p.participantKey
-      ) {
-        createOrGetPeer(p.participantKey, true);
+    return () => {
+      cancelled = true;
+      if (mediaInitGenerationRef.current === attemptId && !completed) {
+        inRoomMediaInitAttemptedRef.current = false;
       }
-    }
-  }, [roomToken, waitingInLobby, me, wsStatus, participants, createOrGetPeer]);
+    };
+  }, [roomToken, waitingInLobby, selectedMicId, selectedCamId, getRtcEngine, watchLocalAudioTrack]);
 
-  // WebRTC quality monitoring + adaptive sender bitrate.
-  // Runs every 5 s over the existing peer connections: reads inbound bitrate / RTT /
-  // packet loss from getStats(), detects the loudest remote speaker for the tile ring,
-  // and lowers the video sender cap when the link degrades (with hysteresis on recovery).
+  useEffect(() => {
+    if (!roomToken) {
+      iceServersReadyRef.current = false;
+      setIceServersReady(false);
+      setIceDiagnostics(null);
+      setSignalingStatus(null);
+      pendingRemoteSignalsRef.current = [];
+      return;
+    }
+    let cancelled = false;
+    iceServersReadyRef.current = false;
+    setIceServersReady(false);
+    iceServersRef.current = DEFAULT_ICE_SERVERS;
+    const engine = getRtcEngine();
+    engine.setIceServers(DEFAULT_ICE_SERVERS);
+
+    void roomFetch(`/api/rooms/${sessionId}/ice-servers`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (cancelled || !d) return;
+        if (Array.isArray(d.iceServers) && d.iceServers.length > 0) {
+          iceServersRef.current = d.iceServers as RTCIceServer[];
+          engine.setIceServers(iceServersRef.current);
+        }
+        if (d.diagnostics) setIceDiagnostics(d.diagnostics as IceServerDiagnostics);
+        if (d.signaling) setSignalingStatus(d.signaling as SignalingHealthSummary);
+      })
+      .catch((err) => {
+        console.warn('Unable to load TURN configuration; using default STUN servers.', err);
+      })
+      .finally(() => {
+        if (cancelled) return;
+        iceServersReadyRef.current = true;
+        setIceServersReady(true);
+        if (meKeyRef.current) {
+          const queued = pendingRemoteSignalsRef.current.splice(0);
+          for (const item of queued) engine.handleRemoteSignal(item.fromKey, item.signal);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      iceServersReadyRef.current = false;
+    };
+  }, [roomToken, roomFetch, sessionId, getRtcEngine]);
+
+  // WebRTC quality monitoring, visibility-aware pausing, and layout-aware adaptive bitrate
   useEffect(() => {
     if (!roomToken) return;
     let cancelled = false;
-    const cap = videoBitrateCapForDevice();
-
-    const applyVideoBitrate = (kbps: number) => {
-      peerConnectionsRef.current.forEach((pc) => {
-        for (const sender of pc.getSenders()) {
-          if (sender.track?.kind !== 'video') continue;
-          try {
-            const params = sender.getParameters();
-            if (!params.encodings || params.encodings.length === 0) params.encodings = [{}];
-            for (const encoding of params.encodings) encoding.maxBitrate = Math.round(kbps * 1000);
-            void sender.setParameters(params).catch(() => {});
-          } catch {
-            /* sender not negotiated yet */
-          }
-        }
-      });
-    };
+    const baseCap = videoBitrateCapForDevice();
 
     const sample = async () => {
-      const peers = Array.from(peerConnectionsRef.current.entries());
-      if (peers.length === 0) return;
-      const results = await Promise.all(
-        peers.map(async ([key, pc]) => {
-          try {
-            return [key, await pc.getStats()] as const;
-          } catch {
-            return [key, null] as const;
-          }
-        }),
-      );
+      if (typeof document !== 'undefined' && document.hidden) return;
+      const engine = getRtcEngine();
+      const diag = await engine.collectDiagnostics();
       if (cancelled) return;
 
-      let bytes = 0;
-      let packetsLost = 0;
-      let packetsReceived = 0;
-      let rttMs = 0;
-      let speaking: string | null = null;
-      let maxAudioLevel = 0;
+      setSpeakingKey(diag.speakingKey);
 
-      for (const [key, stats] of results) {
-        if (!stats) continue;
-        let peerAudioLevel = 0;
-        stats.forEach((report) => {
-          const r = report as unknown as Record<string, number | string | boolean>;
-          if (report.type === 'inbound-rtp') {
-            bytes += Number(r['bytesReceived'] || 0);
-            packetsReceived += Number(r['packetsReceived'] || 0);
-            packetsLost += Number(r['packetsLost'] || 0);
-            if (r['kind'] === 'audio') {
-              peerAudioLevel = Math.max(peerAudioLevel, Number(r['audioLevel'] || 0));
-            }
-          } else if (
-            report.type === 'candidate-pair' &&
-            (r['selected'] === true || r['nominated'] === true) &&
-            r['state'] === 'succeeded'
-          ) {
-            rttMs = Math.max(rttMs, Number(r['currentRoundTripTime'] || 0) * 1000);
-          }
-        });
-        if (peerAudioLevel > 0.02 && peerAudioLevel > maxAudioLevel) {
-          maxAudioLevel = peerAudioLevel;
-          speaking = key;
-        }
-      }
+      const { stageTab: curStage, tileCount } = stageContextRef.current;
+      const isSecondaryVideo = curStage === 'file' || curStage === 'whiteboard';
+      const layoutCap = isSecondaryVideo ? Math.min(baseCap, 500) : tileCount >= 6 ? Math.min(baseCap, 650) : baseCap;
 
-      const now = performance.now();
-      const previous = lastStatsRef.current;
-      const downKbps =
-        previous && now > previous.at
-          ? Math.max(0, Math.round(((bytes - previous.bytes) * 8) / (now - previous.at)))
-          : 0;
-      lastStatsRef.current = { bytes, at: now };
-
-      const lossPct =
-        packetsReceived + packetsLost > 0 ? (packetsLost / (packetsReceived + packetsLost)) * 100 : 0;
-
-      setNetQuality({ downKbps, rttMs: Math.round(rttMs), lossPct: Math.round(lossPct * 10) / 10 });
-      setSpeakingKey(speaking);
-
-      let target = targetVideoKbpsRef.current;
-      if (lossPct > 5 || rttMs > 400) {
+      let target = Math.min(targetVideoKbpsRef.current, layoutCap);
+      const loss = diag.maxLossPct ?? 0;
+      const rtt = diag.avgRttMs ?? 0;
+      if (loss > 5 || rtt > 400) {
         target = Math.max(150, Math.round(target * 0.75));
         healthyStatsRef.current = 0;
-      } else if (lossPct < 1 && rttMs > 0 && rttMs < 180) {
+      } else if (loss < 1 && rtt > 0 && rtt < 180) {
         healthyStatsRef.current += 1;
-        if (healthyStatsRef.current >= 3) {
-          target = Math.min(cap, Math.round(target * 1.15 + 50));
+        if (healthyStatsRef.current >= 2) {
+          target = Math.min(layoutCap, Math.round(target * 1.2 + 60));
           healthyStatsRef.current = 0;
         }
       } else {
@@ -1097,7 +1891,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
       if (target !== targetVideoKbpsRef.current) {
         targetVideoKbpsRef.current = target;
       }
-      applyVideoBitrate(target);
+      engine.applyVideoBitrate(target);
     };
 
     const id = window.setInterval(() => void sample(), 5000);
@@ -1105,9 +1899,8 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
       cancelled = true;
       window.clearInterval(id);
     };
-  }, [roomToken]);
+  }, [roomToken, getRtcEngine]);
 
-  // Lobby auto-poll fallback while waiting
   useEffect(() => {
     if (!roomToken || !waitingInLobby) return;
     const id = window.setInterval(() => void loadRoomState(), 4000);
@@ -1120,28 +1913,119 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
     }
   };
 
-  const syncTrackToPeers = async (track: MediaStreamTrack, stream: MediaStream) => {
-    for (const [targetKey, pc] of peerConnectionsRef.current.entries()) {
-      const existingSender = pc.getSenders().find((s) => s.track?.kind === track.kind);
-      if (existingSender) {
-        await existingSender.replaceTrack(track).catch(() => {});
-      } else {
-        pc.addTrack(track, stream);
+  const syncTrackToPeers = useCallback(
+    async (track: MediaStreamTrack | null, stream: MediaStream | null, kind?: 'audio' | 'video') => {
+      const wanted = (track?.kind as 'audio' | 'video' | undefined) ?? kind;
+      if (!wanted) return;
+      const engine = getRtcEngine();
+      engine.setStreams(localStreamRef.current, screenStreamRef.current);
+      const res = await engine.syncOutgoingTrack(wanted, track, stream);
+      if (res.errors.length > 0) {
+        console.warn('syncOutgoingTrack warnings:', res.errors);
+      }
+    },
+    [getRtcEngine],
+  );
+
+  // Truly stop physical camera hardware and detach video sender tracks
+  const releasePhysicalCamera = useCallback(async () => {
+    if (!latestMediaRef.current.screenSharing) {
+      await syncTrackToPeers(null, localStreamRef.current, 'video');
+    }
+    if (localStreamRef.current) {
+      for (const tr of localStreamRef.current.getVideoTracks()) {
         try {
-          const offer = await pc.createOffer();
-          await pc.setLocalDescription(offer);
-          emitWs('webrtc:signal', { targetKey, signal: { type: 'sdp', description: pc.localDescription } });
+          tr.stop();
         } catch {
-          // Ignore renegotiation race
+          // ignore
+        }
+        try {
+          localStreamRef.current.removeTrack(tr);
+        } catch {
+          // ignore
         }
       }
     }
-  };
+    if (localVideoRef.current) localVideoRef.current.srcObject = null;
+    if (previewVideoRef.current) previewVideoRef.current.srcObject = null;
+  }, [syncTrackToPeers]);
+
+  const switchAudioDeviceInRoom = useCallback(
+    async (deviceId: string) => {
+      setSelectedMicId(deviceId);
+      if (!roomToken || !navigator.mediaDevices?.getUserMedia) return;
+      try {
+        const audioStream = await navigator.mediaDevices.getUserMedia({
+          audio: audioConstraintsForDevice(deviceId),
+        });
+        const newTrack = audioStream.getAudioTracks()[0];
+        if (!newTrack) return;
+        newTrack.enabled = latestMediaRef.current.micEnabled;
+        if (!localStreamRef.current) localStreamRef.current = new MediaStream();
+        for (const old of localStreamRef.current.getAudioTracks()) {
+          localStreamRef.current.removeTrack(old);
+          old.stop();
+        }
+        localStreamRef.current.addTrack(newTrack);
+        watchLocalAudioTrack(newTrack);
+        setDeviceWarning('');
+        await syncTrackToPeers(newTrack, localStreamRef.current, 'audio');
+      } catch (err) {
+        const detail = classifyMediaError(err, 'audio');
+        showNotice(isFa ? detail.userMessageFa : detail.userMessageEn);
+      }
+    },
+    [roomToken, syncTrackToPeers, showNotice, isFa, watchLocalAudioTrack],
+  );
+
+  const switchVideoDeviceInRoom = useCallback(
+    async (deviceId: string) => {
+      setSelectedCamId(deviceId);
+      if (!roomToken || latestMediaRef.current.audioOnly || !latestMediaRef.current.camEnabled || !navigator.mediaDevices?.getUserMedia) {
+        return;
+      }
+      try {
+        const videoStream = await navigator.mediaDevices.getUserMedia({
+          video: cameraConstraintsForDevice(deviceId),
+        });
+        const newTrack = videoStream.getVideoTracks()[0];
+        if (!newTrack) return;
+        newTrack.enabled = true;
+        if (!localStreamRef.current) localStreamRef.current = new MediaStream();
+        for (const old of localStreamRef.current.getVideoTracks()) {
+          localStreamRef.current.removeTrack(old);
+          old.stop();
+        }
+        localStreamRef.current.addTrack(newTrack);
+        if (localVideoRef.current) localVideoRef.current.srcObject = localStreamRef.current;
+        setDeviceWarning('');
+        if (!latestMediaRef.current.screenSharing) {
+          await syncTrackToPeers(newTrack, localStreamRef.current, 'video');
+        }
+      } catch (err) {
+        const detail = classifyMediaError(err, 'video');
+        showNotice(isFa ? detail.userMessageFa : detail.userMessageEn);
+      }
+    },
+    [roomToken, syncTrackToPeers, showNotice, isFa],
+  );
 
   const handleJoinRoom = async (e: React.FormEvent) => {
     e.preventDefault();
     setJoinError('');
     setJoining(true);
+    leavingRef.current = false;
+    explicitLeaveRef.current = false;
+    reconnectAttemptRef.current = 0;
+    inRoomMediaInitAttemptedRef.current = false;
+    pendingRemoteSignalsRef.current = [];
+    latestMediaStatesRef.current = {};
+    setRoomStateReady(false);
+    setParticipants([]);
+    const engine = getRtcEngine();
+    engine.recordLifecycleEvent('participant_join_requested', {
+      detail: 'client_join_request',
+    });
     try {
       const inviteToken = new URLSearchParams(window.location.search).get('invite') || '';
       const body = JSON.stringify({
@@ -1166,13 +2050,28 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
 
       if (audioOnly) {
         setCamEnabled(false);
-        localStreamRef.current?.getVideoTracks().forEach((tr) => {
-          tr.enabled = false;
-        });
+        await releasePhysicalCamera();
       }
+
+      const nextRoomSessionId =
+        typeof data.roomSessionId === 'string'
+          ? data.roomSessionId
+          : typeof data.participant?.roomSessionId === 'string'
+            ? data.participant.roomSessionId
+            : '';
+      localRoomSessionIdRef.current = nextRoomSessionId;
+      if (nextRoomSessionId) {
+        engine.setLocalRoomSessionId(nextRoomSessionId);
+      }
+      engine.recordLifecycleEvent('participant_join_confirmed', {
+        targetKey: data.participant?.participantKey,
+        roomSessionId: nextRoomSessionId || undefined,
+        detail: data.participant?.status || 'joined',
+      });
 
       setRoomToken(data.roomToken);
       setSession(data.session);
+      syncAuthoritativePresentation(data.session, false);
       setOrgMeta(data.organization);
       setMe(data.participant);
       setWaitingInLobby(data.participant.status === 'waiting');
@@ -1185,85 +2084,170 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
 
   const toggleMic = async () => {
     if (me?.micMutedByHost) {
-      showNotice(isFa ? 'میزبان میکروفون رو بسته.' : 'Microphone locked by host.');
+      showNotice(isFa ? 'میزبان میکروفون را بسته است.' : 'Microphone locked by host.');
       return;
     }
-    const next = !micEnabled;
-    if (next && (!localStreamRef.current || localStreamRef.current.getAudioTracks().length === 0)) {
+
+    // The MediaStreamTrack is the source of truth. React state can be stale if the
+    // device was unplugged, the browser suspended capture, or the track ended.
+    const liveAudioTracks = localStreamRef.current?.getAudioTracks().filter(
+      (track) => track.readyState === 'live',
+    ) ?? [];
+    const hasActuallyEnabledTrack = liveAudioTracks.some((track) => track.enabled);
+    const next = !hasActuallyEnabledTrack;
+
+    if (next && liveAudioTracks.length === 0) {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        const detail = classifyMediaError(new Error('Unsupported'), 'audio');
+        setMicEnabled(false);
+        latestMediaRef.current = { ...latestMediaRef.current, micEnabled: false };
+        emitWs('media:state', { audioEnabled: false, videoEnabled: camEnabled && !audioOnly, screenSharing });
+        showNotice(isFa ? detail.userMessageFa : detail.userMessageEn);
+        return;
+      }
+
+      let audioStream: MediaStream | null = null;
       try {
-        const audioStream = await navigator.mediaDevices.getUserMedia({
+        audioStream = await navigator.mediaDevices.getUserMedia({
           audio: audioConstraintsForDevice(selectedMicId),
+        }).catch(async (err) => {
+          if (err instanceof Error && err.name === 'OverconstrainedError' && selectedMicId) {
+            setSelectedMicId('');
+            return navigator.mediaDevices.getUserMedia({ audio: audioConstraintsForDevice() });
+          }
+          throw err;
         });
-        const track = audioStream.getAudioTracks()[0];
-        if (track) {
-          if (!localStreamRef.current) localStreamRef.current = new MediaStream();
-          localStreamRef.current.addTrack(track);
-          await syncTrackToPeers(track, localStreamRef.current);
+
+        const track = audioStream.getAudioTracks().find((item) => item.readyState === 'live');
+        if (!track) {
+          audioStream.getTracks().forEach((item) => item.stop());
+          throw new Error('No live microphone track was returned by the browser.');
         }
-      } catch {
-        showNotice(isFa ? 'به میکروفون دسترسی نداریم. اجازه‌ش رو تو مرورگر چک کن.' : 'Unable to access microphone.');
+
+        if (!localStreamRef.current) localStreamRef.current = new MediaStream();
+        for (const oldTrack of localStreamRef.current.getAudioTracks()) {
+          localStreamRef.current.removeTrack(oldTrack);
+          try { oldTrack.stop(); } catch { /* already ended */ }
+        }
+        track.enabled = true;
+        localStreamRef.current.addTrack(track);
+        watchLocalAudioTrack(track);
+        setDeviceWarning('');
+      } catch (err) {
+        audioStream?.getTracks().forEach((item) => {
+          if (!localStreamRef.current?.getTracks().includes(item)) item.stop();
+        });
+        const detail = classifyMediaError(err, 'audio');
+        setMicEnabled(false);
+        latestMediaRef.current = { ...latestMediaRef.current, micEnabled: false };
+        emitWs('media:state', { audioEnabled: false, videoEnabled: camEnabled && !audioOnly, screenSharing });
+        setDeviceWarning(isFa ? detail.userMessageFa : detail.userMessageEn);
+        showNotice(isFa ? detail.userMessageFa : detail.userMessageEn);
         return;
       }
     }
-    localStreamRef.current?.getAudioTracks().forEach((tr) => {
-      tr.enabled = next;
+
+    const currentAudioTracks = localStreamRef.current?.getAudioTracks().filter(
+      (track) => track.readyState === 'live',
+    ) ?? [];
+    currentAudioTracks.forEach((track) => {
+      track.enabled = next;
     });
-    setMicEnabled(next);
-    emitWs('media:state', { audioEnabled: next, videoEnabled: camEnabled && !audioOnly, screenSharing });
+
+    if (next && currentAudioTracks[0] && localStreamRef.current) {
+      // Reconcile an existing sender too; this repairs cases where a live track
+      // exists locally but the peer sender still references an ended/old track.
+      await syncTrackToPeers(currentAudioTracks[0], localStreamRef.current, 'audio');
+    }
+
+    setMicEnabled(next && currentAudioTracks.length > 0);
+    latestMediaRef.current = { ...latestMediaRef.current, micEnabled: next && currentAudioTracks.length > 0 };
+    emitWs('media:state', {
+      audioEnabled: next && currentAudioTracks.length > 0,
+      videoEnabled: camEnabled && !audioOnly,
+      screenSharing,
+    });
   };
 
   const toggleCam = async () => {
     if (me?.camDisabledByHost) {
-      showNotice(isFa ? 'میزبان دوربین رو بسته.' : 'Camera disabled by host.');
+      showNotice(isFa ? 'میزبان دوربین را بسته است.' : 'Camera disabled by host.');
       return;
     }
     const next = audioOnly ? true : !camEnabled;
     if (audioOnly) {
       setAudioOnly(false);
-      Object.values(remoteStreams).forEach((s) => {
-        s.getVideoTracks().forEach((tr) => {
-          tr.enabled = true;
-        });
-      });
     }
-    if (next && (!localStreamRef.current || localStreamRef.current.getVideoTracks().length === 0)) {
+
+    if (!next) {
+      // Camera OFF: detach sender track FIRST, then physically stop camera hardware
+      setCamEnabled(false);
+      await releasePhysicalCamera();
+      emitWs('media:state', { audioEnabled: micEnabled, videoEnabled: false, screenSharing });
+      return;
+    }
+
+    const liveVideoTracks = localStreamRef.current?.getVideoTracks().filter((tr) => tr.readyState === 'live') ?? [];
+    if (liveVideoTracks.length === 0) {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        const detail = classifyMediaError(new Error('Unsupported'), 'video');
+        showNotice(isFa ? detail.userMessageFa : detail.userMessageEn);
+        return;
+      }
       try {
         const camStream = await navigator.mediaDevices.getUserMedia({
           video: cameraConstraintsForDevice(selectedCamId),
+        }).catch(async (err) => {
+          if (err instanceof Error && err.name === 'OverconstrainedError' && selectedCamId) {
+            setSelectedCamId('');
+            return navigator.mediaDevices.getUserMedia({ video: cameraConstraintsForDevice() });
+          }
+          throw err;
         });
         const vTrack = camStream.getVideoTracks()[0];
         if (vTrack) {
+          vTrack.enabled = true;
           if (!localStreamRef.current) localStreamRef.current = new MediaStream();
+          for (const dead of localStreamRef.current.getVideoTracks()) {
+            localStreamRef.current.removeTrack(dead);
+            dead.stop();
+          }
           localStreamRef.current.addTrack(vTrack);
           if (localVideoRef.current) localVideoRef.current.srcObject = localStreamRef.current;
-          await syncTrackToPeers(vTrack, localStreamRef.current);
+          setDeviceWarning('');
+          if (!screenSharing) {
+            await syncTrackToPeers(vTrack, localStreamRef.current, 'video');
+          }
         }
-      } catch {
-        showNotice(isFa ? 'به دوربین دسترسی نداریم. اجازه‌ش رو تو مرورگر چک کن.' : 'Unable to access camera.');
+      } catch (err) {
+        const detail = classifyMediaError(err, 'video');
+        setDeviceWarning(isFa ? detail.userMessageFa : detail.userMessageEn);
+        showNotice(isFa ? detail.userMessageFa : detail.userMessageEn);
         return;
       }
+    } else {
+      liveVideoTracks.forEach((tr) => {
+        tr.enabled = true;
+      });
+      if (localVideoRef.current && localStreamRef.current) {
+        localVideoRef.current.srcObject = localStreamRef.current;
+      }
+      if (!screenSharing) {
+        await syncTrackToPeers(liveVideoTracks[0], localStreamRef.current, 'video');
+      }
     }
-    localStreamRef.current?.getVideoTracks().forEach((tr) => {
-      tr.enabled = next;
-    });
-    setCamEnabled(next);
-    emitWs('media:state', { audioEnabled: micEnabled, videoEnabled: next, screenSharing });
+
+    setCamEnabled(true);
+    emitWs('media:state', { audioEnabled: micEnabled, videoEnabled: true, screenSharing });
   };
 
-  const toggleAudioOnly = () => {
+  const toggleAudioOnly = async () => {
     const next = !audioOnly;
     setAudioOnly(next);
     if (next) {
-      localStreamRef.current?.getVideoTracks().forEach((tr) => {
-        tr.enabled = false;
-      });
       setCamEnabled(false);
+      await releasePhysicalCamera();
     }
-    Object.values(remoteStreams).forEach((s) => {
-      s.getVideoTracks().forEach((tr) => {
-        tr.enabled = !next;
-      });
-    });
     emitWs('media:state', { audioEnabled: micEnabled, videoEnabled: !next && camEnabled, screenSharing });
   };
 
@@ -1271,17 +2255,18 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
     if (screenSharing) {
       screenStreamRef.current?.getTracks().forEach((tr) => tr.stop());
       screenStreamRef.current = null;
+      if (screenVideoRef.current) screenVideoRef.current.srcObject = null;
       setScreenSharing(false);
-      // Restore camera track to peers if enabled
-      const camTrack = localStreamRef.current?.getVideoTracks()[0];
-      if (camTrack && localStreamRef.current) {
-        void syncTrackToPeers(camTrack, localStreamRef.current);
-      }
-      emitWs('media:state', { audioEnabled: micEnabled, videoEnabled: camEnabled && !audioOnly, screenSharing: false });
+      const shouldRestoreCam = latestMediaRef.current.camEnabled && !latestMediaRef.current.audioOnly;
+      const restoredCam = shouldRestoreCam
+        ? (localStreamRef.current?.getVideoTracks().find((tr) => tr.readyState === 'live') ?? null)
+        : null;
+      await syncTrackToPeers(restoredCam, localStreamRef.current, 'video');
+      emitWs('media:state', { audioEnabled: micEnabled, videoEnabled: Boolean(restoredCam), screenSharing: false });
       return;
     }
     if (!navigator.mediaDevices?.getDisplayMedia) {
-      showNotice(isFa ? 'این مرورگر اشتراک صفحه رو پشتیبانی نمی‌کنه.' : 'Screen sharing is unavailable in this browser.');
+      showNotice(isFa ? 'این مرورگر اشتراک صفحه را پشتیبانی نمی‌کند.' : 'Screen sharing is unavailable in this browser.');
       return;
     }
     try {
@@ -1294,15 +2279,17 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
       }
       const screenTrack = stream.getVideoTracks()[0];
       if (screenTrack) {
-        void syncTrackToPeers(screenTrack, stream);
+        await syncTrackToPeers(screenTrack, stream, 'video');
         screenTrack.onended = () => {
           setScreenSharing(false);
           screenStreamRef.current = null;
-          const camTrack = localStreamRef.current?.getVideoTracks()[0];
-          if (camTrack && localStreamRef.current) {
-            void syncTrackToPeers(camTrack, localStreamRef.current);
-          }
-          emitWs('media:state', { audioEnabled: micEnabled, videoEnabled: camEnabled && !audioOnly, screenSharing: false });
+          if (screenVideoRef.current) screenVideoRef.current.srcObject = null;
+          const shouldRestore = latestMediaRef.current.camEnabled && !latestMediaRef.current.audioOnly;
+          const restored = shouldRestore
+            ? (localStreamRef.current?.getVideoTracks().find((tr) => tr.readyState === 'live') ?? null)
+            : null;
+          void syncTrackToPeers(restored, localStreamRef.current, 'video');
+          emitWs('media:state', { audioEnabled: micEnabled, videoEnabled: Boolean(restored), screenSharing: false });
         };
       }
       emitWs('media:state', { audioEnabled: micEnabled, videoEnabled: camEnabled && !audioOnly, screenSharing: true });
@@ -1311,19 +2298,128 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
     }
   };
 
-  const handleLeaveRoom = () => {
-    localStreamRef.current?.getTracks().forEach((tr) => tr.stop());
-    screenStreamRef.current?.getTracks().forEach((tr) => tr.stop());
-    recordingFallbackStreamRef.current?.getTracks().forEach((tr) => tr.stop());
-    aiStandaloneStreamRef.current?.getTracks().forEach((tr) => tr.stop());
-    peerConnectionsRef.current.forEach((pc) => pc.close());
-    peerConnectionsRef.current.clear();
-    wsRef.current?.close();
+  const handleLeaveRoom = async () => {
+    if (leavingRef.current) return;
+    leavingRef.current = true;
+    explicitLeaveRef.current = true;
+
+    const token = roomToken;
+    const sid = sessionId;
+    const activeSessionId = localRoomSessionIdRef.current;
+    rtcEngineRef.current?.recordLifecycleEvent('participant_leave_started', {
+      targetKey: meKeyRef.current || undefined,
+      roomSessionId: activeSessionId || undefined,
+      detail: 'explicit_leave',
+    });
+
+    // 1. Signal explicit leave immediately over WS + HTTP (bounded wait so exit is snappy)
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      try {
+        wsRef.current.send(
+          JSON.stringify({
+            event: 'room:leave',
+            payload: activeSessionId ? { roomSessionId: activeSessionId } : {},
+          }),
+        );
+      } catch {
+        // ignore
+      }
+    }
+
+    const leaveReq = token
+      ? Promise.race([
+          fetch(`/api/rooms/${sid}/leave`, {
+            method: 'POST',
+            keepalive: true,
+            headers: {
+              'x-room-token': token,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ roomToken: token, roomSessionId: activeSessionId || undefined }),
+          }).catch(() => null),
+          new Promise((resolve) => window.setTimeout(resolve, 250)),
+        ])
+      : Promise.resolve();
+
+    // 2. Exception-safe ordered local cleanup (Recorders -> Media tracks -> Elements -> Peers -> Timers -> WS)
+    try {
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        mediaRecorderRef.current.stop();
+      }
+    } catch {
+      // ignore
+    }
+    try {
+      if (aiRecorderRef.current && aiRecorderRef.current.state !== 'inactive') {
+        aiRecorderRef.current.stop();
+      }
+    } catch {
+      // ignore
+    }
+
+    for (const stream of [
+      localStreamRef.current,
+      screenStreamRef.current,
+      recordingFallbackStreamRef.current,
+      aiStandaloneStreamRef.current,
+    ]) {
+      stream?.getTracks().forEach((tr) => {
+        try {
+          tr.stop();
+        } catch {
+          // ignore
+        }
+      });
+    }
+    localStreamRef.current = null;
+    screenStreamRef.current = null;
+    recordingFallbackStreamRef.current = null;
+    aiStandaloneStreamRef.current = null;
+
+    if (localVideoRef.current) localVideoRef.current.srcObject = null;
+    if (previewVideoRef.current) previewVideoRef.current.srcObject = null;
+    if (screenVideoRef.current) screenVideoRef.current.srcObject = null;
+
+    try {
+      rtcEngineRef.current?.dropAllPeers();
+      rtcEngineRef.current?.recordLifecycleEvent('participant_cleanup_completed', {
+        targetKey: meKeyRef.current || undefined,
+        roomSessionId: activeSessionId || undefined,
+        detail: 'explicit_leave_cleanup',
+      });
+    } catch {
+      // ignore
+    }
+    localRoomSessionIdRef.current = '';
+    remoteAudioElementsRef.current.clear();
+    blockedRemoteAudioRef.current.clear();
+
+    if (heartbeatTimerRef.current) {
+      window.clearInterval(heartbeatTimerRef.current);
+      heartbeatTimerRef.current = null;
+    }
+    if (reconnectTimerRef.current) {
+      window.clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+    if (stateRefreshTimerRef.current) {
+      window.clearTimeout(stateRefreshTimerRef.current);
+      stateRefreshTimerRef.current = null;
+    }
+
+    await leaveReq;
+    try {
+      wsRef.current?.close();
+    } catch {
+      // ignore
+    }
+    wsRef.current = null;
     navigate(firebaseUser ? '/dashboard' : '/');
   };
 
   const handleEndSessionForAll = async () => {
     if (!session) return;
+    setEndingSession(true);
     try {
       const resp = await authFetch(`/api/orgs/${session.organizationId}/sessions/${session.id}/close`, {
         method: 'POST',
@@ -1333,14 +2429,116 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
         handleLeaveRoom();
       } else {
         const d = await resp.json().catch(() => ({}));
-        showNotice(d.error || (isFa ? 'جلسه بسته نشد. دوباره امتحان کن.' : 'Failed to close session.'));
+        showNotice(d.error || (isFa ? 'جلسه بسته نشد. دوباره امتحان کنید.' : 'Failed to close session.'));
       }
     } catch {
-      showNotice(isFa ? 'ارتباط با سرور قطع شد. اینترنتت رو چک کن.' : 'Network error ending session.');
+      showNotice(isFa ? 'ارتباط با سرور قطع شد. اینترنت را بررسی کنید.' : 'Network error ending session.');
+    } finally {
+      setEndingSession(false);
     }
   };
 
   const isHostOrMod = me?.role === 'host' || me?.role === 'moderator';
+  const isPresenter = Boolean(me?.role === 'host' || (me?.role === 'moderator' && pdfViewMode === 'follow'));
+
+  const handleChangePdfViewMode = useCallback(
+    (mode: DocumentViewMode) => {
+      if (me?.role === 'host') return;
+      if (mode === 'independent') {
+        if (pdfViewMode !== 'independent') {
+          setLocalPdfView({
+            pageIndex: presenterView.pageIndex,
+            zoom: presenterView.zoom,
+            fitMode: presenterView.fitMode,
+            viewportX: presenterView.viewportX,
+            viewportY: presenterView.viewportY,
+          });
+        }
+        setPdfViewMode('independent');
+      } else {
+        setPdfViewMode('follow');
+      }
+    },
+    [me?.role, pdfViewMode, presenterView],
+  );
+
+  const handleReturnToPresenter = useCallback(() => {
+    setPdfViewMode('follow');
+  }, []);
+
+  const handleUpdatePresenterView = useCallback(
+    (next: LocalPdfViewState, immediate = true) => {
+      const assetId = activePresentationAsset?.id;
+      if (!isPresenter || !assetId || session?.activeDocumentAssetId !== assetId) return;
+      const fullNext: PresenterDocumentView = {
+        assetId,
+        pageIndex: next.pageIndex,
+        zoom: next.zoom,
+        fitMode: next.fitMode,
+        viewportX: next.viewportX,
+        viewportY: next.viewportY,
+        updatedAt: new Date().toISOString(),
+      };
+      const pageChanged = fullNext.pageIndex !== presenterView.pageIndex;
+      setPresenterView(fullNext);
+      setSession((prev) =>
+        prev && prev.activeDocumentAssetId === assetId
+          ? { ...prev, activeDocumentPage: fullNext.pageIndex, activeDocumentView: fullNext }
+          : prev,
+      );
+
+      const dispatchView = (payload: PresenterDocumentView, forcePageEvent: boolean) => {
+        lastPresenterEmitAtRef.current = performance.now();
+        if (forcePageEvent) {
+          emitWs('presentation:page', {
+            assetId,
+            pageIndex: payload.pageIndex,
+            zoom: payload.zoom,
+            fitMode: payload.fitMode,
+            viewportX: payload.viewportX,
+            viewportY: payload.viewportY,
+          });
+        } else {
+          emitWs('presentation:view', {
+            assetId,
+            pageIndex: payload.pageIndex,
+            zoom: payload.zoom,
+            fitMode: payload.fitMode,
+            viewportX: payload.viewportX,
+            viewportY: payload.viewportY,
+          });
+        }
+      };
+
+      if (immediate || pageChanged) {
+        if (presenterViewEmitTimerRef.current) {
+          window.clearTimeout(presenterViewEmitTimerRef.current);
+          presenterViewEmitTimerRef.current = null;
+        }
+        pendingPresenterViewRef.current = null;
+        dispatchView(fullNext, pageChanged);
+        return;
+      }
+
+      // Throttle + trailing debounce continuous scroll/zoom pans (~90ms)
+      pendingPresenterViewRef.current = fullNext;
+      const elapsed = performance.now() - lastPresenterEmitAtRef.current;
+      if (elapsed >= 90 && presenterViewEmitTimerRef.current === null) {
+        pendingPresenterViewRef.current = null;
+        dispatchView(fullNext, false);
+        return;
+      }
+      if (presenterViewEmitTimerRef.current === null) {
+        presenterViewEmitTimerRef.current = window.setTimeout(() => {
+          presenterViewEmitTimerRef.current = null;
+          const queued = pendingPresenterViewRef.current;
+          pendingPresenterViewRef.current = null;
+          if (queued) dispatchView(queued, false);
+        }, 90);
+      }
+    },
+    [isPresenter, activePresentationAsset?.id, session?.activeDocumentAssetId, presenterView.pageIndex],
+  );
 
   const handleModerate = async (action: string, participantId?: string, extra?: Record<string, unknown>) => {
     const resp = await roomFetch(`/api/rooms/${sessionId}/moderate`, {
@@ -1349,7 +2547,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
     });
     if (!resp.ok) {
       const d = await resp.json().catch(() => ({}));
-      showNotice(d.error || (isFa ? 'این کار انجام نشد. دوباره امتحان کن.' : 'Moderation action failed.'));
+      showNotice(d.error || (isFa ? 'این عملیات انجام نشد.' : 'Moderation action failed.'));
       return;
     }
     void loadRoomState();
@@ -1360,7 +2558,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
     const rawText = chatInput.trim();
     if (!rawText) return;
     if (wsRef.current?.readyState !== WebSocket.OPEN) {
-      showNotice(isFa ? 'اتصال قطعه؛ پیامت نرفت. چند لحظه صبر کن.' : 'Reconnecting — message not sent.');
+      showNotice(isFa ? 'اتصال قطع است؛ پیام ارسال نشد.' : 'Reconnecting — message not sent.');
       return;
     }
     let bodyToSend = rawText;
@@ -1368,7 +2566,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
       try {
         bodyToSend = await encryptRoomText(e2eeKeyRef.current, rawText);
       } catch {
-        showNotice(isFa ? 'پیام رمز نشد؛ دوباره بفرست.' : 'Encryption error.');
+        showNotice(isFa ? 'خطا در رمزنگاری پیام.' : 'Encryption error.');
         return;
       }
     }
@@ -1388,7 +2586,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
     });
     if (!resp.ok) {
       const d = await resp.json().catch(() => ({}));
-      showNotice(d.error || (isFa ? 'سؤالت ارسال نشد.' : 'Unable to submit question.'));
+      showNotice(d.error || (isFa ? 'سؤال ارسال نشد.' : 'Unable to submit question.'));
       return;
     }
     setQaInput('');
@@ -1419,7 +2617,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
       .map((s) => s.trim())
       .filter(Boolean);
     if (!pollQuestion.trim() || opts.length < 2) {
-      setPollFormError(isFa ? 'یه سؤال بنویس و حداقل دو تا گزینه بذار.' : 'Enter a question and at least 2 options.');
+      setPollFormError(isFa ? 'سؤال و حداقل دو گزینه وارد کنید.' : 'Enter a question and at least 2 options.');
       return;
     }
     const safeCorrectIdx = pollIsQuiz ? Math.min(Math.max(0, pollCorrectIdx), opts.length - 1) : null;
@@ -1462,32 +2660,89 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
     });
     if (!resp.ok) {
       const d = await resp.json().catch(() => ({}));
-      showNotice(d.error || (isFa ? 'رأیت ثبت نشد.' : 'Unable to submit vote.'));
+      showNotice(d.error || (isFa ? 'رأی ثبت نشد.' : 'Unable to submit vote.'));
       return;
     }
     void loadRoomState();
   };
 
-  const handleUploadFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    e.target.value = '';
+  const handleUploadFiles = async (files: FileList | File[]) => {
+    const queue = Array.from(files);
+    if (!queue.length) return;
     setFileError('');
-    const fd = new FormData();
-    fd.append('file', file);
-    fd.append('visibility', uploadVisibility);
-    fd.append('allowDownload', String(uploadAllowDownload));
-    const resp = await roomFetch(`/api/rooms/${sessionId}/files`, { method: 'POST', body: fd });
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) {
-      setFileError(data.error || 'Upload rejected.');
-    } else {
+    const maxBytes = 25 * 1024 * 1024;
+    const allowed = /\.(pdf|png|jpe?g|webp)$/i;
+    const invalid = queue.filter((file) => !allowed.test(file.name) || file.size > maxBytes || file.size === 0);
+    if (invalid.length) {
+      setFileError(
+        isFa
+          ? `این فایل‌ها قابل آپلود نیستند (فرمت نامعتبر یا بیش از ۲۵ مگابایت): ${invalid.map((file) => file.name).join('، ')}`
+          : `These files are unsupported, empty, or larger than 25 MB: ${invalid.map((file) => file.name).join(', ')}`,
+      );
+    }
+    const valid = queue.filter((file) => allowed.test(file.name) && file.size > 0 && file.size <= maxBytes);
+    if (!valid.length) return;
+    setUploadingFiles(true);
+    setUploadProgress({ completed: 0, total: valid.length });
+    const failures: string[] = [];
+    try {
+      for (let index = 0; index < valid.length; index += 1) {
+        const file = valid[index];
+        const fd = new FormData();
+        fd.append('file', file);
+        fd.append('visibility', uploadVisibility);
+        fd.append('allowDownload', String(uploadAllowDownload));
+        try {
+          const response = await roomFetch(`/api/rooms/${sessionId}/files`, { method: 'POST', body: fd });
+          const data = await response.json().catch(() => ({}));
+          if (!response.ok) failures.push(`${file.name}: ${data.error || 'Upload failed.'}`);
+        } catch {
+          failures.push(`${file.name}: ${isFa ? 'خطای ارتباط با سرور' : 'Network error'}`);
+        }
+        setUploadProgress({ completed: index + 1, total: valid.length });
+      }
+      if (failures.length) setFileError((current) => [current, ...failures].filter(Boolean).join('\n'));
       void loadRoomState();
+    } finally {
+      setUploadingFiles(false);
     }
   };
 
+  const handleUploadFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.currentTarget.files ?? []);
+    e.currentTarget.value = '';
+    if (files.length) await handleUploadFiles(files);
+  };
+
   const handleOpenAsset = async (asset: RoomAsset) => {
-    const resp = await roomFetch(`/api/rooms/${sessionId}/files/${asset.id}/signed-url`);
+    if (asset.mimeType === 'application/pdf') {
+      if (asset.visibility !== 'room_shared') {
+        const resp = await roomFetch(`/api/rooms/${sessionId}/files/${asset.id}/view-url`);
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || !data.url) {
+          showNotice(data.error || (isFa ? 'فایل باز نشد.' : 'Unable to open file.'));
+          return;
+        }
+        setActiveFilePreview({ asset, url: data.url });
+        setStageTab('file');
+        return;
+      }
+      if (!isHostOrMod) {
+        if (session?.activeDocumentAssetId === asset.id) setStageTab('file');
+        else showNotice(isFa ? 'مدرس باید این فایل را برای کلاس ارائه کند.' : 'The presenter must start this PDF for the room.');
+        return;
+      }
+      if (wsRef.current?.readyState !== WebSocket.OPEN) {
+        showNotice(isFa ? 'اتصال کلاس برقرار نیست؛ دوباره تلاش کنید.' : 'Class connection is not ready. Please retry.');
+        return;
+      }
+      setActiveFilePreview(null);
+      emitWs('presentation:open', { assetId: asset.id });
+      setStageTab('file');
+      return;
+    }
+
+    const resp = await roomFetch(`/api/rooms/${sessionId}/files/${asset.id}/view-url`);
     if (!resp.ok) {
       const d = await resp.json().catch(() => ({}));
       showNotice(d.error || (isFa ? 'فایل باز نشد.' : 'Unable to open file.'));
@@ -1526,7 +2781,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
       .map((s) => s.trim())
       .filter(Boolean);
     if (names.length === 0) {
-      showNotice(isFa ? 'حداقل یه اسم برای گروه‌ها بنویس.' : 'Enter at least one breakout room name.');
+      showNotice(isFa ? 'حداقل یک نام برای گروه‌ها بنویسید.' : 'Enter at least one breakout room name.');
       return;
     }
     const resp = await roomFetch(`/api/rooms/${sessionId}/breakouts`, {
@@ -1541,7 +2796,6 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
     }
   };
 
-  // Manual Recording start/stop -> always produces MP4
   const handleToggleRecording = async () => {
     setRecordingMsg('');
     if (activeRecording) {
@@ -1564,10 +2818,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
 
         const fd = new FormData();
         fd.append('recordingId', activeRecording.id);
-        fd.append(
-          'durationSeconds',
-          String(Math.max(1, Math.round((Date.now() - recordingStartTimeRef.current) / 1000))),
-        );
+        fd.append('durationSeconds', String(Math.max(1, Math.round((Date.now() - recordingStartTimeRef.current) / 1000))));
         if (blob && blob.size > 0) {
           const uploadExt = mimeUsed.includes('mp4') ? 'mp4' : 'webm';
           fd.append('media', blob, `session-${sessionId}.${uploadExt}`);
@@ -1576,9 +2827,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
         const resp = await roomFetch(`/api/rooms/${sessionId}/recording/stop`, { method: 'POST', body: fd });
         const d = await resp.json().catch(() => ({}));
         if (resp.ok && d.recording?.status === 'ready') {
-          setRecordingMsg(
-            isFa ? 'ضبط شد و فیلم MP4 تو داشبوردت ذخیره شد.' : 'MP4 recording saved to dashboard library.',
-          );
+          setRecordingMsg(isFa ? 'ضبط شد و فایل MP4 در داشبورد ذخیره شد.' : 'MP4 recording saved to dashboard library.');
         } else {
           setRecordingMsg(d.recording?.failureReason || d.error || 'Recording incomplete.');
         }
@@ -1652,7 +2901,6 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
     }
   };
 
-  // AI Clip & Summary
   const handleToggleAiAudioClip = async () => {
     setAiError('');
     if (aiClipRecording && aiRecorderRef.current) {
@@ -1704,7 +2952,7 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
         err instanceof Error
           ? err.message
           : isFa
-            ? 'برای ضبط صدا، دسترسی میکروفون لازمه.'
+            ? 'برای ضبط صدا، دسترسی میکروفون لازم است.'
             : 'Microphone unavailable for recording clip.',
       );
     }
@@ -1749,459 +2997,167 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
     }
   };
 
-  const joinedParticipants = useMemo(
-    () => participants.filter((p) => p.status === 'joined'),
-    [participants],
+  const joinedParticipants = useMemo(() => participants.filter((p) => p.status === 'joined'), [participants]);
+  const waitingParticipants = useMemo(() => participants.filter((p) => p.status === 'waiting'), [participants]);
+  const raisedHands = useMemo(() => joinedParticipants.filter((p) => p.handRaised), [joinedParticipants]);
+  const myBreakoutForMemo = breakouts.find((b) => b.id === me?.breakoutRoomId);
+  const stageCapParticipants = useMemo(
+    () =>
+      myBreakoutForMemo
+        ? joinedParticipants.filter((p) => p.breakoutRoomId === myBreakoutForMemo.id)
+        : joinedParticipants.filter((p) => !p.breakoutRoomId),
+    [joinedParticipants, myBreakoutForMemo],
   );
-  const waitingParticipants = useMemo(
-    () => participants.filter((p) => p.status === 'waiting'),
-    [participants],
-  );
-  const raisedHands = useMemo(
-    () => joinedParticipants.filter((p) => p.handRaised),
-    [joinedParticipants],
-  );
+  const orderedSpeakerParticipants = useMemo(() => {
+    if (stageCapParticipants.length <= 1) return stageCapParticipants;
+    const activeSpeaker =
+      (speakingKey ? stageCapParticipants.find((p) => p.participantKey === speakingKey) : undefined) ||
+      stageCapParticipants.find((p) => p.role === 'host') ||
+      stageCapParticipants[0];
+    return [activeSpeaker, ...stageCapParticipants.filter((p) => p.id !== activeSpeaker.id)];
+  }, [stageCapParticipants, speakingKey]);
 
-  // Loading / Error screens
+  // Early Lobby / Error Gates
   if (infoLoading) {
-    return (
-      <div className="relative min-h-screen bg-[var(--fv-canvas)] flex items-center justify-center p-6 overflow-hidden">
-        <DuskAmbientOrbs />
-        <motion.div
-          initial={{ opacity: 0, scale: 0.96 }}
-          animate={{ opacity: 1, scale: 1 }}
-          className="relative z-10 fv-glass rounded-[22px] p-8 text-sm text-[var(--fv-muted)] flex flex-col items-center gap-3"
-        >
-          <span dir="ltr" className="font-vorn-wordmark text-3xl">{t.brand}</span>
-          <span>{isFa ? 'دارم اتاق رو آماده می‌کنم…' : 'Loading room details...'}</span>
-        </motion.div>
-      </div>
-    );
+    return <RoomLoadingScreen locale={locale} />;
   }
 
   if (infoError || !roomInfo || roomInfo.status !== 'active' || roomInfo.orgDisabled) {
     return (
-      <div className="relative min-h-screen bg-[var(--fv-canvas)] flex items-center justify-center p-6 overflow-hidden">
-        <DuskAmbientOrbs />
-        <motion.div
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="relative z-10 fv-glass max-w-md w-full rounded-[26px] p-8 text-center space-y-4"
-        >
-          <ShieldAlert className="w-10 h-10 text-rose-500 mx-auto" />
-          <h1 className="text-xl font-bold">
-            {isFa ? 'این اتاق الان باز نیست' : 'Session Unavailable'}
-          </h1>
-          <p className="text-sm text-[var(--fv-muted)]">
-            {infoError ||
-              (roomInfo?.status === 'closed'
-                ? isFa
-                  ? 'این جلسه تموم شده و لینکش دیگه کار نمی‌کنه.'
-                  : 'This session has ended.'
-                : isFa
-                  ? 'فعلاً نمی‌شه وارد این اتاق شد.'
-                  : 'Room access is currently disabled.')}
-          </p>
-          <button
-            type="button"
-            onClick={() => navigate(firebaseUser ? '/dashboard' : '/')}
-            className="h-11 px-6 rounded-[12px] vd-btn-primary text-sm font-semibold cursor-pointer"
-          >
-            {isFa ? 'برگرد' : 'Go Back'}
-          </button>
-        </motion.div>
-      </div>
+      <RoomUnavailableScreen
+        locale={locale}
+        infoError={infoError}
+        roomStatus={roomInfo?.status}
+        onBack={() => navigate(firebaseUser ? '/dashboard' : '/')}
+        backLabel={isFa ? 'بازگشت' : 'Go Back'}
+      />
     );
   }
 
   if (kickedMessage) {
     return (
-      <div className="relative min-h-screen bg-[var(--fv-canvas)] flex items-center justify-center p-6 overflow-hidden">
-        <DuskAmbientOrbs />
-        <motion.div
-          initial={{ opacity: 0, scale: 0.95 }}
-          animate={{ opacity: 1, scale: 1 }}
-          className="relative z-10 fv-glass max-w-md w-full rounded-[26px] p-8 text-center space-y-4"
-        >
-          <PhoneOff className="w-10 h-10 text-[#935073] dark:text-[#F6DBC0] mx-auto" />
-          <h1 className="text-xl font-bold">{kickedMessage}</h1>
-          <button
-            type="button"
-            onClick={() => navigate(firebaseUser ? '/dashboard' : '/')}
-            className="h-11 px-6 rounded-[12px] vd-btn-primary text-sm font-semibold cursor-pointer"
-          >
-            {firebaseUser ? t.dashboard : t.navHome}
-          </button>
-        </motion.div>
-      </div>
+      <RoomKickedScreen
+        locale={locale}
+        message={kickedMessage}
+        onBack={() => navigate(firebaseUser ? '/dashboard' : '/')}
+        backLabel={firebaseUser ? t.dashboard : t.navHome}
+      />
     );
   }
 
-  // PRE-JOIN LOBBY / DEVICE TEST
   if (!roomToken) {
-    const needsAuthFirst =
-      (!firebaseUser || isGuest) && (roomInfo.joinPolicy === 'authenticated' || !roomInfo.guestEnabled);
-
+    const needsAuthFirst = (!firebaseUser || isGuest) && (roomInfo.joinPolicy === 'authenticated' || !roomInfo.guestEnabled);
     return (
-      <div className="relative min-h-screen bg-[var(--fv-canvas)] text-[var(--fv-ink)] flex flex-col overflow-x-clip">
-        <DuskAmbientOrbs />
-        <header className="relative z-10 px-6 py-4 flex items-center justify-between border-b border-[var(--fv-border)] fv-glass">
-          <div className="flex items-center gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={() => navigate('/')}
-              dir="ltr"
-              className="inline-flex items-center gap-2 cursor-pointer"
-            >
-              <VornLogoIcon size="xs" />
-              <span className="font-vorn-wordmark text-[26px] leading-none">{t.brand}</span>
-            </button>
-            <span className="text-[var(--fv-border-strong)]">·</span>
-            {roomInfo.orgLogoUrl && (
-              <img
-                src={roomInfo.orgLogoUrl}
-                alt={roomInfo.orgName}
-                className="h-7 w-7 rounded-[8px] object-cover border border-[var(--fv-border)]"
-              />
-            )}
-            <span className="font-semibold text-sm truncate">{roomInfo.orgName}</span>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => setLocale(locale === 'fa' ? 'en' : 'fa')}
-              className="h-9 px-3 rounded-[10px] fv-glass-blue text-xs inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <Globe className="w-3.5 h-3.5" />
-              <span>{locale === 'fa' ? 'EN' : 'فا'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-              className="h-9 w-9 rounded-[10px] fv-glass-blue inline-flex items-center justify-center cursor-pointer"
-            >
-              {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-            </button>
-          </div>
-        </header>
+      <PreJoinLobby
+        locale={locale}
+        theme={theme}
+        onToggleLocale={() => setLocale(locale === 'fa' ? 'en' : 'fa')}
+        onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+        onNavigateHome={() => navigate('/')}
+        onOpenAuth={onOpenAuth}
+        onOpenWebinars={(id) => navigate(`/webinars?event=${id}`)}
+        roomInfo={roomInfo}
+        sessionId={sessionId}
+        needsAuthFirst={needsAuthFirst}
+        displayName={displayName}
+        setDisplayName={setDisplayName}
+        passcode={passcode}
+        setPasscode={setPasscode}
+        ticketCodeInput={ticketCodeInput}
+        setTicketCodeInput={setTicketCodeInput}
+        audioOnly={audioOnly}
+        setAudioOnly={setAudioOnly}
+        micEnabled={micEnabled}
+        camEnabled={camEnabled}
+        onTogglePreviewMic={() => {
+          const next = !micEnabled;
+          localStreamRef.current?.getAudioTracks().forEach((tr) => {
+            tr.enabled = next;
+          });
+          setMicEnabled(next);
+        }}
+        onTogglePreviewCam={() => {
+          if (audioOnly) setAudioOnly(false);
+          const next = audioOnly ? true : !camEnabled;
+          if (!next) {
+            if (localStreamRef.current) {
+              for (const tr of localStreamRef.current.getVideoTracks()) {
+                try {
+                  tr.stop();
+                } catch {
+                  // ignore
+                }
+                try {
+                  localStreamRef.current.removeTrack(tr);
+                } catch {
+                  // ignore
+                }
+              }
+            }
+            if (previewVideoRef.current) {
+              previewVideoRef.current.srcObject = null;
+            }
+            setCamEnabled(false);
+            return;
+          }
 
-        <main className="relative z-10 flex-1 max-w-5xl w-full mx-auto px-4 py-10 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-          {/* Device preview card */}
-          <motion.div
-            initial={{ opacity: 0, y: 14 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.3 }}
-            className="lg:col-span-7 space-y-4"
-          >
-            <div className="relative aspect-video rounded-[26px] overflow-hidden bg-[#1C0E21] border border-[var(--fv-border-strong)] shadow-2xl flex items-center justify-center">
-              {!audioOnly && camEnabled ? (
-                <video
-                  ref={(el) => {
-                    previewVideoRef.current = el;
-                    if (el && localStreamRef.current && el.srcObject !== localStreamRef.current) {
-                      el.srcObject = localStreamRef.current;
-                    }
-                  }}
-                  autoPlay
-                  playsInline
-                  muted
-                  className="w-full h-full object-cover scale-x-[-1]"
-                />
-              ) : (
-                <div className="text-center text-[#F8F4E9] space-y-2 p-6">
-                  {audioOnly ? (
-                    <Volume2 className="w-10 h-10 mx-auto text-[#F6DBC0]" />
-                  ) : (
-                    <VideoOff className="w-10 h-10 mx-auto text-[#F6DBC0]" />
-                  )}
-                  <div className="text-sm font-medium">
-                    {audioOnly
-                      ? isFa
-                        ? 'حالت «فقط صدا» روشنه'
-                        : 'Audio-Only Mode Active'
-                      : isFa
-                        ? 'دوربین خاموشه'
-                        : 'Camera Preview Off'}
-                  </div>
-                </div>
-              )}
-
-              <div className="absolute bottom-3 start-3 flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const next = !micEnabled;
-                    localStreamRef.current?.getAudioTracks().forEach((tr) => {
-                      tr.enabled = next;
-                    });
-                    setMicEnabled(next);
-                  }}
-                  className={`h-9 px-3 rounded-[10px] text-xs font-medium inline-flex items-center gap-1.5 backdrop-blur-md cursor-pointer ${
-                    micEnabled ? 'bg-black/55 text-white border border-white/15' : 'bg-rose-600 text-white'
-                  }`}
-                >
-                  {micEnabled ? <Mic className="w-3.5 h-3.5" /> : <MicOff className="w-3.5 h-3.5" />}
-                  <span>{micEnabled ? (isFa ? 'میکروفون روشن' : 'Mic On') : isFa ? 'بی‌صدا' : 'Muted'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (audioOnly) setAudioOnly(false);
-                    const next = audioOnly ? true : !camEnabled;
-                    localStreamRef.current?.getVideoTracks().forEach((tr) => {
-                      tr.enabled = next;
-                    });
-                    setCamEnabled(next);
-                  }}
-                  className={`h-9 px-3 rounded-[10px] text-xs font-medium inline-flex items-center gap-1.5 backdrop-blur-md cursor-pointer ${
-                    camEnabled && !audioOnly ? 'bg-black/55 text-white border border-white/15' : 'bg-rose-600 text-white'
-                  }`}
-                >
-                  {camEnabled && !audioOnly ? <Video className="w-3.5 h-3.5" /> : <VideoOff className="w-3.5 h-3.5" />}
-                  <span>{camEnabled && !audioOnly ? (isFa ? 'دوربین روشن' : 'Cam On') : isFa ? 'دوربین خاموش' : 'Cam Off'}</span>
-                </button>
-              </div>
-            </div>
-
-            {deviceWarning && (
-              <div className="rounded-[14px] p-3 fv-glass-blue border border-amber-400/40 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2">
-                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{deviceWarning}</span>
-              </div>
-            )}
-
-            {/* Live Mic Level & Selectors */}
-            <div className="fv-glass rounded-[22px] p-5 space-y-4">
-              <div className="flex items-center justify-between gap-4">
-                <div className="flex items-center gap-2 text-xs font-medium">
-                  <Mic className="w-4 h-4 text-[#935073] dark:text-[#F6DBC0]" />
-                  <span>{isFa ? 'تست میکروفون' : 'Live Microphone Meter'}</span>
-                </div>
-                <span className="text-xs font-mono-tabular text-[var(--fv-muted)]">
-                  {formatNumber(micLevel, locale)}%
-                </span>
-              </div>
-              <div className="h-2.5 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
-                <div
-                  className="h-full bg-gradient-to-r from-[#502D55] via-[#935073] to-[#F6DBC0] transition-all duration-100"
-                  style={{ width: `${micLevel}%` }}
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-                <select
-                  aria-label="Microphone"
-                  value={selectedMicId}
-                  onChange={(e) => setSelectedMicId(e.target.value)}
-                  className="h-10 px-3 rounded-[10px] vd-surface-input"
-                >
-                  <option value="">{isFa ? 'میکروفون پیش‌فرض' : 'Default Mic'}</option>
-                  {audioInputs.map((d, i) => (
-                    <option key={d.deviceId || i} value={d.deviceId}>
-                      {d.label || `Mic ${i + 1}`}
-                    </option>
-                  ))}
-                </select>
-
-                <select
-                  aria-label="Camera"
-                  value={selectedCamId}
-                  onChange={(e) => setSelectedCamId(e.target.value)}
-                  className="h-10 px-3 rounded-[10px] vd-surface-input"
-                >
-                  <option value="">{isFa ? 'دوربین پیش‌فرض' : 'Default Camera'}</option>
-                  {videoInputs.map((d, i) => (
-                    <option key={d.deviceId || i} value={d.deviceId}>
-                      {d.label || `Cam ${i + 1}`}
-                    </option>
-                  ))}
-                </select>
-
-                <select
-                  aria-label="Speaker"
-                  value={selectedSpeakerId}
-                  onChange={(e) => setSelectedSpeakerId(e.target.value)}
-                  className="h-10 px-3 rounded-[10px] vd-surface-input"
-                >
-                  <option value="">{isFa ? 'بلندگوی پیش‌فرض' : 'Default Speaker'}</option>
-                  {audioOutputs.map((d, i) => (
-                    <option key={d.deviceId || i} value={d.deviceId}>
-                      {d.label || `Speaker ${i + 1}`}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="flex items-center justify-between gap-3 pt-1 border-t border-[var(--fv-border)]">
-                <span className="text-[11px] text-[var(--fv-muted)]">
-                  {isFa ? 'لپ‌تاپت قدیمیه یا اینترنتت ضعیفه؟ حالت کم‌مصرف رو انتخاب کن.' : 'On older laptops or weak networks, pick Low power.'}
-                </span>
-                <PerformanceModeSelect compact />
-              </div>
-            </div>
-          </motion.div>
-
-          {/* Join form card */}
-          <motion.form
-            initial={{ opacity: 0, y: 14 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.35, delay: 0.05 }}
-            onSubmit={handleJoinRoom}
-            className="lg:col-span-5 fv-glass rounded-[26px] p-7 space-y-5"
-          >
-            <div className="space-y-1.5">
-              <div className="text-xs text-[#935073] dark:text-[#F6DBC0] font-semibold">
-                {roomInfo.template} · {isFa ? `ظرفیت ${formatNumber(roomInfo.maxParticipants, 'fa')} نفر` : `${roomInfo.maxParticipants} seats`}
-              </div>
-              <h1 className="text-2xl font-bold">{roomInfo.title}</h1>
-              {roomInfo.description && (
-                <p className="text-sm text-[var(--fv-muted)]">{roomInfo.description}</p>
-              )}
-            </div>
-
-            {needsAuthFirst && !ticketCodeInput ? (
-              <div className="space-y-4 pt-2">
-                <div className="rounded-[12px] p-3.5 fv-glass-blue text-xs leading-relaxed">
-                  {isFa
-                    ? 'برای ورود به این اتاق، اول باید وارد حسابت بشی.'
-                    : 'Please sign in to join this session.'}
-                </div>
-                <button
-                  type="button"
-                  onClick={onOpenAuth}
-                  className="w-full h-12 rounded-[12px] vd-btn-primary font-semibold text-sm cursor-pointer"
-                >
-                  {t.signIn}
-                </button>
-              </div>
-            ) : (
-              <>
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium">
-                    {isFa ? 'اسمی که تو اتاق دیده می‌شه' : 'Your display name'}
-                  </label>
-                  <input
-                    required
-                    value={displayName}
-                    onChange={(e) => setDisplayName(e.target.value)}
-                    placeholder={isFa ? 'اسم و فامیلی' : 'Your name...'}
-                    className="w-full h-11 px-4 rounded-[12px] vd-surface-input text-sm"
-                  />
-                </div>
-
-                {roomInfo.joinPolicy === 'password' && !ticketCodeInput && (
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-medium">
-                      {isFa ? 'رمز اتاق' : 'Room Passcode'}
-                    </label>
-                    <input
-                      required
-                      type="password"
-                      value={passcode}
-                      onChange={(e) => setPasscode(e.target.value)}
-                      className="w-full h-11 px-4 rounded-[12px] vd-surface-input text-sm"
-                    />
-                  </div>
-                )}
-
-                {(roomInfo.hasTickets || roomInfo.publicRegistrationEnabled || ticketCodeInput) && (
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between text-xs">
-                      <label className="font-medium">
-                        {isFa ? 'کد بلیط وبینار (اگه بلیط داری)' : 'Webinar Ticket Code (optional)'}
-                      </label>
-                      {roomInfo.publicRegistrationEnabled && !ticketCodeInput && (
-                        <button
-                          type="button"
-                          onClick={() => navigate(`/webinars?event=${sessionId}`)}
-                          className="text-[#935073] dark:text-[#F6DBC0] font-semibold hover:underline cursor-pointer"
-                        >
-                          {isFa ? 'بلیط ندارم؛ بگیرم' : 'Get Ticket'}
-                        </button>
-                      )}
-                    </div>
-                    <input
-                      dir="ltr"
-                      value={ticketCodeInput}
-                      onChange={(e) => setTicketCodeInput(e.target.value.toUpperCase())}
-                      placeholder="VR-XXXXXXXX"
-                      className="w-full h-10 px-3 rounded-[10px] vd-surface-input text-xs font-mono-tabular"
-                    />
-                  </div>
-                )}
-
-                <label className="flex items-center gap-2.5 text-xs cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={audioOnly}
-                    onChange={(e) => setAudioOnly(e.target.checked)}
-                    className="rounded border-[var(--fv-border-strong)]"
-                  />
-                  <span>
-                    {isFa
-                      ? 'فقط صدا (برای اینترنت ضعیف)'
-                      : 'Join in Low-Bandwidth Audio-Only Mode'}
-                  </span>
-                </label>
-
-                {joinError && <div className="text-xs text-rose-500">{joinError}</div>}
-
-                <motion.button
-                  whileTap={{ scale: 0.98 }}
-                  type="submit"
-                  disabled={joining}
-                  className="w-full h-12 rounded-[12px] vd-btn-primary font-semibold text-sm inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
-                >
-                  <span>{joining ? (isFa ? 'دارم وارد می‌شم…' : 'Joining...') : t.joinRoom}</span>
-                  <ArrowRight className={`w-4 h-4 ${isFa ? 'rotate-180' : ''}`} />
-                </motion.button>
-              </>
-            )}
-          </motion.form>
-        </main>
-      </div>
+          setCamEnabled(true);
+          const hasLive = localStreamRef.current?.getVideoTracks().some((t) => t.readyState === 'live');
+          if (hasLive) {
+            localStreamRef.current?.getVideoTracks().forEach((tr) => {
+              tr.enabled = true;
+            });
+            if (previewVideoRef.current && localStreamRef.current) {
+              previewVideoRef.current.srcObject = localStreamRef.current;
+            }
+            return;
+          }
+          if (navigator.mediaDevices?.getUserMedia) {
+            void navigator.mediaDevices
+              .getUserMedia({ video: cameraConstraintsForDevice(selectedCamId) })
+              .then((camStream) => {
+                const vTrack = camStream.getVideoTracks()[0];
+                if (!vTrack) return;
+                if (!localStreamRef.current) localStreamRef.current = new MediaStream();
+                localStreamRef.current.addTrack(vTrack);
+                if (previewVideoRef.current) {
+                  previewVideoRef.current.srcObject = localStreamRef.current;
+                }
+              })
+              .catch(() => {});
+          }
+        }}
+        previewVideoRef={previewVideoRef}
+        localStreamRef={localStreamRef}
+        deviceWarning={deviceWarning}
+        micLevel={micLevel}
+        audioInputs={audioInputs}
+        videoInputs={videoInputs}
+        audioOutputs={audioOutputs}
+        selectedMicId={selectedMicId}
+        setSelectedMicId={setSelectedMicId}
+        selectedCamId={selectedCamId}
+        setSelectedCamId={setSelectedCamId}
+        selectedSpeakerId={selectedSpeakerId}
+        setSelectedSpeakerId={setSelectedSpeakerId}
+        joinError={joinError}
+        joining={joining}
+        onJoinSubmit={handleJoinRoom}
+      />
     );
   }
 
-  // WAITING LOBBY
   if (waitingInLobby) {
-    return (
-      <div className="relative min-h-screen bg-[var(--fv-canvas)] flex items-center justify-center p-6 overflow-hidden">
-        <DuskAmbientOrbs />
-        <motion.div
-          initial={{ opacity: 0, scale: 0.96 }}
-          animate={{ opacity: 1, scale: 1 }}
-          className="relative z-10 fv-glass max-w-md w-full rounded-[26px] p-8 text-center space-y-5"
-        >
-          <span dir="ltr" className="font-vorn-wordmark text-3xl block">{t.brand}</span>
-          <div className="w-12 h-12 rounded-[16px] fv-glass-blue text-[#935073] dark:text-[#F6DBC0] flex items-center justify-center mx-auto">
-            <Users className="w-6 h-6" />
-          </div>
-          <h1 className="text-xl font-bold">{session?.title}</h1>
-          <p className="text-sm text-[var(--fv-muted)] leading-relaxed">
-            {isFa
-              ? 'تو صف انتظاری. به‌محض اینکه میزبان تأییدت کنه، خودکار وارد می‌شی.'
-              : 'You are in the waiting lobby. Once admitted, the room opens automatically.'}
-          </p>
-          <button
-            type="button"
-            onClick={handleLeaveRoom}
-            className="h-10 px-5 rounded-[10px] fv-glass-blue text-xs font-medium cursor-pointer"
-          >
-            {t.leaveRoom}
-          </button>
-        </motion.div>
-      </div>
-    );
+    return <RoomWaitingLobby locale={locale} session={session} onLeave={() => void handleLeaveRoom()} />;
   }
 
   const canDrawWhiteboard = Boolean(isHostOrMod || me?.canDrawWhiteboard);
-  const myBreakout = breakouts.find((b) => b.id === me?.breakoutRoomId);
-  const visibleStageParticipants = myBreakout
-    ? joinedParticipants.filter((p) => p.breakoutRoomId === myBreakout.id)
-    : joinedParticipants.filter((p) => !p.breakoutRoomId);
+  const myBreakout = myBreakoutForMemo;
+  stageContextRef.current = { stageTab, tileCount: stageCapParticipants.length };
 
-  const stageCapParticipants = visibleStageParticipants;
+  const isMobileViewport = workspaceWidthPx < 768;
+  const isTabletViewport = workspaceWidthPx >= 768 && workspaceWidthPx < 1024;
+  const isTabletLandscape = isTabletViewport && workspaceWidthPx > workspaceHeightPx;
 
   const gridCounts = computeAdaptiveGrid(
     cameraBoxSize.width,
@@ -2213,226 +3169,245 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
   const speakerStripRows = speakerStripCount > 8 ? Math.ceil(speakerStripCount / 8) : 1;
   const speakerStripCols = Math.ceil(speakerStripCount / speakerStripRows);
 
+  const showParticipantStripOnStage =
+    !stageFullscreen &&
+    stageTab !== 'video' &&
+    !personalLayout.hiddenZones.strip &&
+    stageCapParticipants.length > 0;
+  const stripBesideStage = showParticipantStripOnStage && personalLayout.stripPlacement === 'side' && !isMobileViewport;
+  const sidePanelVisible = Boolean(sidePanel) && !(workspaceWidthPx >= 768 && personalLayout.hiddenZones.panel);
+  const clampedWorkspace = clampWorkspaceWidths(
+    workspaceWidthPx,
+    personalLayout.sidePanelWidthPx,
+    personalLayout.stripSizePx,
+    sidePanelVisible,
+    stripBesideStage,
+  );
+
+  const zoneOrderMap: Record<'stage' | 'strip' | 'panel', number> = {
+    stage: personalLayout.zoneOrder.indexOf('stage') + 1,
+    strip: personalLayout.zoneOrder.indexOf('strip') + 1,
+    panel: personalLayout.zoneOrder.indexOf('panel') + 1,
+  };
+
+  const handleStartResizeSidePanel = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const initialW = clampedWorkspace.panelWidth;
+    const isRtl = document.documentElement.dir === 'rtl';
+    const sideOrder = zoneOrderMap.panel;
+    const stageOrder = zoneOrderMap.stage;
+    const onLeftVisually = isRtl ? sideOrder > stageOrder : sideOrder < stageOrder;
+    const sign = onLeftVisually ? 1 : -1;
+
+    const onMove = (ev: PointerEvent) => {
+      const next = Math.max(280, Math.min(520, initialW + (ev.clientX - startX) * sign));
+      updatePersonalLayout((prev) => ({ ...prev, sidePanelWidthPx: Math.round(next) }));
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  const handleStartResizeStrip = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const initialSize = personalLayout.stripPlacement === 'side' ? clampedWorkspace.stripSideWidth : personalLayout.stripSizePx;
+    const isRtl = document.documentElement.dir === 'rtl';
+    const stripOrder = zoneOrderMap.strip;
+    const stageOrder = zoneOrderMap.stage;
+    const onLeftVisually = isRtl ? stripOrder > stageOrder : stripOrder < stageOrder;
+    const signX = onLeftVisually ? 1 : -1;
+
+    const onMove = (ev: PointerEvent) => {
+      const next =
+        personalLayout.stripPlacement === 'side'
+          ? Math.max(128, Math.min(320, initialSize + (ev.clientX - startX) * signX))
+          : Math.max(128, Math.min(240, initialSize - (ev.clientY - startY)));
+      updatePersonalLayout((prev) => ({ ...prev, stripSizePx: Math.round(next) }));
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  const renderTile = (p: RoomParticipant, compact = false, showExpand = false) => {
+    const isMe = p.id === me?.id;
+    const remoteStream = remoteStreams[p.participantKey];
+
+    return (
+      <ParticipantTile
+        key={p.id}
+        participant={p}
+        isMe={isMe}
+        isSpeaking={speakingKey === p.participantKey}
+        compact={compact}
+        locale={locale}
+        micEnabled={micEnabled}
+        camEnabled={camEnabled}
+        audioOnly={audioOnly}
+        localStream={localStreamRef.current}
+        remoteStream={remoteStream}
+        watermarkName={session?.watermarkEnabled ? (me?.displayName ?? undefined) : undefined}
+        diagnosticsActive={showDiagnostics && canViewDiagnostics}
+        localVideoRef={localVideoRef}
+        onVideoTelemetry={handleVideoTelemetryUpdate}
+        showExpandToggle={showExpand}
+        isExpanded={stageFullscreen}
+        onToggleExpand={showExpand ? () => setStageFullscreen((v) => !v) : undefined}
+      />
+    );
+  };
+
   return (
-    <div className="relative h-[100dvh] max-h-[100dvh] flex flex-col bg-[var(--fv-canvas)] text-[var(--fv-ink)] overflow-hidden">
-      <DuskAmbientOrbs />
+    <div className="vorn-meeting-shell relative h-[100dvh] max-h-[100dvh] flex flex-col overflow-hidden">
+      {/* Minimal Calm Room Top Bar (hidden when stage fullscreen is active) */}
+      {!stageFullscreen && (
+        <RoomTopBar
+          locale={locale}
+          theme={theme}
+          onToggleLocale={() => setLocale(locale === 'fa' ? 'en' : 'fa')}
+          onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+          session={session}
+          sessionId={sessionId}
+          orgMeta={orgMeta}
+          roomInfo={roomInfo}
+          isHost={me?.role === 'host'}
+          joinedCount={joinedParticipants.length}
+          activeRecording={activeRecording}
+          copiedInvite={copiedInvite}
+          onCopyInvite={() => {
+            navigator.clipboard.writeText(`${window.location.origin}/room/${sessionId}`);
+            setCopiedInvite(true);
+            setTimeout(() => setCopiedInvite(false), 1800);
+          }}
+          e2eeKey={e2eeKey}
+          onOpenSecurity={() => setSecurityModalOpen(true)}
+          canViewDiagnostics={canViewDiagnostics}
+          wsStatus={wsStatus}
+          showDiagnostics={showDiagnostics}
+          onToggleDiagnostics={() => {
+            const next = !showDiagnostics;
+            if (next) void getRtcEngine().collectDiagnostics();
+            setShowDiagnostics(next);
+          }}
+          onOpenDeviceSettings={() => setShowDeviceSettings(true)}
+          onOpenParticipants={() => setSidePanel((cur) => (cur === 'participants' ? null : 'participants'))}
+          customizeLayoutOpen={customizeLayoutMode}
+          onToggleCustomizeLayout={() => setCustomizeLayoutMode((v) => !v)}
+          onOpenLayoutModal={() => setLayoutEditorOpen(true)}
+          stageFullscreen={stageFullscreen}
+          onToggleStageFullscreen={() => setStageFullscreen((v) => !v)}
+          onSwitchHybridMode={(mode) => void handleModerate('switch_mode', undefined, { mode })}
+          onRequestEndSession={() => setConfirmEndModal(true)}
+          stageTab={stageTab}
+          onSelectStageTab={setStageTab}
+          activeFilePreview={activeFilePreview}
+          activePresentationAsset={activePresentationAsset}
+        />
+      )}
 
-      {/* Room Header */}
-      <header className="relative z-30 h-14 shrink-0 px-2.5 sm:px-5 border-b border-[var(--fv-border)] fv-glass flex items-center justify-between gap-2">
-        <div className="flex items-center gap-3 min-w-0">
-          <VornLogoIcon size="xs" />
-          {orgMeta?.logoUrl && (
-            <img
-              src={orgMeta.logoUrl}
-              alt={orgMeta.name}
-              className="h-7 w-7 rounded-[7px] object-cover border border-[var(--fv-border)] shrink-0 hidden sm:block"
-            />
-          )}
-          <div className="min-w-0">
-            <div className="font-bold text-sm truncate flex items-center gap-2">
-              <span dir="ltr" className="hidden md:inline font-vorn-wordmark text-xl leading-none shrink-0">{t.brand}</span>
-              <span className="hidden md:inline text-[var(--fv-muted)]">·</span>
-              <span className="truncate">{session?.title}</span>
-            </div>
-            <div className="text-[11px] text-[var(--fv-muted)] flex items-center gap-1.5">
-              <span>{orgMeta?.name}</span>
-              <span>·</span>
-              <span className="font-mono-tabular">{formatDuration(elapsedSeconds, locale)}</span>
-              <span>·</span>
-              <span className="font-mono-tabular">
-                {formatNumber(joinedParticipants.length, locale)}/{formatNumber(session?.maxParticipants ?? 500, locale)}
-              </span>
-            </div>
+      {/* Quiet Customize-Layout Bar (shown only when Customize Mode is toggled on) */}
+      {customizeLayoutMode && (
+        <div className="relative z-20 px-4 py-1.5 bg-[var(--meeting-surface-elevated)] border-b border-[var(--meeting-border-strong)] text-xs flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-[var(--meeting-text)]">
+            <Sliders className="w-3.5 h-3.5 text-[var(--vornroom-primary)]" />
+            <span className="font-medium">
+              {isFa
+                ? 'حالت تنظیم چیدمان شخصی فعال است (تغییرات فقط برای شما ذخیره می‌شود)'
+                : 'Personal Layout Mode (local to your view only)'}
+            </span>
           </div>
-
-          {me?.role === 'host' && (roomInfo?.template === 'hybrid' || session?.template === 'hybrid') && (
-            <select
-              aria-label="Switch hybrid mode"
-              value={session?.template || 'hybrid'}
-              onChange={(e) => void handleModerate('switch_mode', undefined, { mode: e.target.value })}
-              className="hidden md:block h-8 px-2.5 rounded-[8px] vd-surface-input text-xs font-medium"
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              variant="secondary"
+              size="xs"
+              onClick={() =>
+                updatePersonalLayout((prev) => ({
+                  ...prev,
+                  stripPlacement: prev.stripPlacement === 'side' ? 'bottom' : 'side',
+                }))
+              }
             >
-              <option value="hybrid">{isFa ? 'ترکیبی' : 'Hybrid Mode'}</option>
-              <option value="class">{isFa ? 'کلاس' : 'Switch to Class'}</option>
-              <option value="webinar">{isFa ? 'وبینار' : 'Switch to Webinar'}</option>
-              <option value="meeting">{isFa ? 'جلسه' : 'Switch to Meeting'}</option>
-            </select>
-          )}
-        </div>
-
-        <div className="flex items-center gap-2 shrink-0">
-          {activeRecording && (
-            <div
-              role="status"
-              className="h-8 px-2.5 rounded-[8px] bg-rose-600 text-white text-xs font-medium inline-flex items-center gap-1.5"
-            >
-              <Radio className="w-3.5 h-3.5" />
-              <span>{isFa ? 'ضبط' : 'REC'}</span>
-            </div>
-          )}
-
-          {session?.aiConsentEnabled && (
-            <div className="hidden sm:inline-flex h-8 px-2.5 rounded-[8px] fv-glass-blue text-[#502D55] dark:text-[#F6DBC0] text-xs font-medium items-center gap-1">
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>{isFa ? 'هوش مصنوعی' : 'AI Active'}</span>
-            </div>
-          )}
-
-          <button
-            type="button"
-            onClick={() => {
-              navigator.clipboard.writeText(`${window.location.origin}/room/${sessionId}`);
-              setCopiedInvite(true);
-              setTimeout(() => setCopiedInvite(false), 1800);
-            }}
-            className="hidden sm:inline-flex h-8 px-2.5 rounded-[8px] fv-glass-blue text-xs items-center gap-1.5 cursor-pointer"
-          >
-            {copiedInvite ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Clipboard className="w-3.5 h-3.5" />}
-            <span>{isFa ? 'کپی لینک' : 'Invite Link'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSecurityModalOpen(true)}
-            title={isFa ? 'امنیت و رمزنگاری جلسه' : 'Session Encryption & Security'}
-            className={`h-8 px-2.5 rounded-[8px] border text-xs inline-flex items-center gap-1.5 cursor-pointer fv-glass-blue ${
-              e2eeKey
-                ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                : 'border-[#935073]/35 text-[var(--fv-ink)]'
-            }`}
-          >
-            {e2eeKey ? <Lock className="w-3.5 h-3.5 text-emerald-500" /> : <ShieldCheck className="w-3.5 h-3.5 text-[#935073] dark:text-[#F6DBC0]" />}
-            <span className="hidden lg:inline">
-              {e2eeKey ? (isFa ? 'E2EE فعال' : 'E2EE Lock') : isFa ? 'رمزنگاری' : 'Encrypted'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setShowDiagnostics(!showDiagnostics)}
-            title={isFa ? 'وضعیت اتصال' : 'Network Diagnostics'}
-            className={`h-8 px-2 rounded-[8px] border text-xs inline-flex items-center gap-1 cursor-pointer fv-glass-blue ${
-              wsStatus === 'connected'
-                ? 'border-emerald-400/50 text-emerald-700 dark:text-emerald-300'
-                : 'border-amber-400/50 text-amber-700 dark:text-amber-300'
-            }`}
-          >
-            {wsStatus === 'connected' ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
-            <span className="hidden md:inline">
-              {wsStatus === 'connected'
+              {personalLayout.stripPlacement === 'side'
                 ? isFa
-                  ? 'متصل'
-                  : 'Connected'
+                  ? 'نوار افراد به پایین'
+                  : 'Move Strip Bottom'
                 : isFa
-                  ? 'دارم وصل می‌شم…'
-                  : 'Reconnecting'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-            aria-label="Theme"
-            className="h-8 w-8 rounded-[8px] fv-glass-blue inline-flex items-center justify-center cursor-pointer"
-          >
-            {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setLocale(locale === 'fa' ? 'en' : 'fa')}
-            className="h-8 px-2 rounded-[8px] fv-glass-blue text-xs cursor-pointer"
-          >
-            {locale === 'fa' ? 'EN' : 'فا'}
-          </button>
-
-          <button
-            type="button"
-            onClick={handleLeaveRoom}
-            className="h-8 px-3 rounded-[8px] fv-glass-blue text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer hover:brightness-105"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">{t.leaveRoom}</span>
-          </button>
-
-          {me?.role === 'host' && (
-            <button
-              type="button"
-              onClick={() => setConfirmEndModal(true)}
-              className="h-8 px-3 rounded-[8px] bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer"
+                  ? 'نوار افراد به کنار'
+                  : 'Move Strip Side'}
+            </Button>
+            <Button
+              variant="secondary"
+              size="xs"
+              onClick={() =>
+                updatePersonalLayout((prev) => ({
+                  ...prev,
+                  hiddenZones: { ...prev.hiddenZones, strip: !prev.hiddenZones.strip },
+                }))
+              }
             >
-              <span className="hidden sm:inline">{t.endSession}</span>
-              <span className="sm:hidden">{isFa ? 'پایان' : 'End'}</span>
-            </button>
-          )}
+              {!personalLayout.hiddenZones.strip
+                ? isFa
+                  ? 'مخفی کردن نوار افراد'
+                  : 'Hide Strip'
+                : isFa
+                  ? 'نمایش نوار افراد'
+                  : 'Show Strip'}
+            </Button>
+            <Button
+              variant="secondary"
+              size="xs"
+              onClick={() =>
+                updatePersonalLayout((prev) => ({
+                  ...prev,
+                  zoneOrder: [...prev.zoneOrder].reverse(),
+                }))
+              }
+            >
+              {isFa ? 'جابجایی چپ/راست' : 'Swap Sides'}
+            </Button>
+            <Button variant="secondary" size="xs" onClick={() => setLayoutEditorOpen(true)}>
+              {isFa ? 'پیش‌تنظیم‌ها…' : 'Presets…'}
+            </Button>
+            <Button variant="primary" size="xs" onClick={() => setCustomizeLayoutMode(false)}>
+              {isFa ? 'تأیید' : 'Done'}
+            </Button>
+          </div>
         </div>
-      </header>
+      )}
 
-      {/* Network Diagnostics & Notice Strip */}
-      <AnimatePresence>
-        {showDiagnostics && (
-          <motion.div
-            initial={{ opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: 'auto' }}
-            exit={{ opacity: 0, height: 0 }}
-            className="relative z-10 px-5 py-2 fv-glass-blue border-b border-[var(--fv-border)] text-xs flex flex-wrap items-center justify-between gap-3"
-          >
-            <div className="flex flex-wrap items-center gap-4">
-              <span>
-                WebSocket: <strong>{wsStatus}</strong>
-              </span>
-              <span>
-                {isFa ? 'کیفیت:' : 'Bandwidth profile:'}{' '}
-                <strong>{audioOnly ? (isFa ? 'فقط صدا' : 'Audio-Only') : isFa ? 'عادی' : 'Adaptive AV'}</strong>
-              </span>
-              {netQuality && (
-                <span>
-                  {isFa ? 'شبکه:' : 'Network:'}{' '}
-                  <strong>
-                    {netQuality.downKbps} kbps · {netQuality.rttMs} ms · {netQuality.lossPct}%{' '}
-                    {isFa ? 'افت' : 'loss'}
-                  </strong>
-                </span>
-              )}
-              <span>
-                {isFa ? 'اتصال‌های همتا:' : 'Peer streams:'} {Object.keys(remoteStreams).length}
-              </span>
-              <PerformanceModeSelect compact />
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowDiagnostics(false)}
-              className="text-[var(--fv-muted)] hover:text-[var(--fv-ink)] cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
+      {/* Room Status / Breakout / Notice Banner */}
       {(activeRecording || session?.aiConsentEnabled || myBreakout || breakoutBanner || roomNotice) && (
-        <div className="relative z-10 px-4 py-1.5 fv-glass-blue border-b border-[var(--fv-border)] text-xs flex flex-wrap items-center justify-between gap-2">
+        <div className="relative z-10 px-4 py-1.5 bg-[var(--meeting-surface)]/80 border-b border-[var(--meeting-border)] text-xs flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-3">
             {activeRecording && (
-              <span className="text-rose-600 dark:text-rose-300 font-medium">
-                {isFa ? 'جلسه داره ضبط می‌شه' : 'Manual session recording active.'}
+              <span className="text-rose-400 font-semibold">
+                {isFa ? 'جلسه در حال ضبط است' : 'Session recording active.'}
               </span>
             )}
             {session?.aiConsentEnabled && (
-              <span className="text-[#935073] dark:text-[#F6DBC0] font-medium">{t.privacyConsentNote}</span>
+              <span className="text-[var(--vornroom-primary)] font-medium">{t.privacyConsentNote}</span>
             )}
             {myBreakout && (
-              <span className="font-semibold text-[#502D55] dark:text-[#F6DBC0]">
+              <span className="font-semibold text-fuchsia-200">
                 {isFa ? `گروه «${myBreakout.name}»` : `Breakout Room: ${myBreakout.name}`}
               </span>
             )}
             {breakoutBanner && (
-              <span className="font-semibold text-amber-700 dark:text-amber-300">
+              <span className="font-semibold text-amber-300">
                 {isFa ? 'پیام مدرس:' : 'Broadcast:'} {breakoutBanner}
               </span>
             )}
             {roomNotice && (
-              <span className="inline-flex items-center gap-1.5 text-[var(--fv-ink)] font-medium">
+              <span className="inline-flex items-center gap-1.5 text-[var(--meeting-text)] font-medium">
                 <span>{roomNotice}</span>
                 <button type="button" onClick={() => setRoomNotice('')} className="cursor-pointer opacity-70 hover:opacity-100">
                   <X className="w-3 h-3" />
@@ -2442,1623 +3417,965 @@ export const LiveRoom: React.FC<LiveRoomProps> = ({ sessionId, onOpenAuth }) => 
           </div>
           {myBreakout && (
             <div className="flex items-center gap-2">
-              <button
-                type="button"
+              <Button
+                variant="secondary"
+                size="xs"
                 onClick={async () => {
                   const r = await roomFetch(`/api/rooms/${sessionId}/breakouts/help`, {
                     method: 'POST',
                     body: JSON.stringify({ breakoutRoomId: myBreakout.id }),
                   });
-                  if (r.ok) showNotice(isFa ? 'درخواست کمکت رفت برای مدرس.' : 'Help request sent to host.');
+                  if (r.ok) showNotice(isFa ? 'درخواست کمک برای مدرس ارسال شد.' : 'Help request sent to host.');
                 }}
-                className="px-2.5 py-1 rounded-[7px] bg-amber-500 text-white font-medium cursor-pointer"
               >
                 {isFa ? 'درخواست کمک' : 'Request Help'}
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button
+                variant="primary"
+                size="xs"
                 onClick={async () => {
                   const r = await roomFetch(`/api/rooms/${sessionId}/breakouts/assign`, {
                     method: 'POST',
                     body: JSON.stringify({ participantId: me?.id, breakoutRoomId: null }),
                   });
                   if (r.ok) void loadRoomState();
-                  else showNotice(isFa ? 'برگشت به اتاق اصلی انجام نشد.' : 'Unable to return to main room.');
+                  else showNotice(isFa ? 'بازگشت به اتاق اصلی انجام نشد.' : 'Unable to return to main room.');
                 }}
-                className="px-2.5 py-1 rounded-[7px] vd-btn-primary font-medium cursor-pointer"
               >
                 {isFa ? 'برگشت به اتاق اصلی' : 'Return to Main'}
-              </button>
+              </Button>
             </div>
           )}
         </div>
       )}
 
-      {/* Main Workspace: Stage + Contextual Drawer */}
-      <div className="relative z-10 flex-1 min-h-0 flex">
-        {/* Central Stage */}
-        <section className="flex-1 min-w-0 flex flex-col p-3 sm:p-4 gap-3 overflow-hidden">
-          {/* Stage Mode Switcher */}
-          <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
-            <div className="flex items-center gap-1.5 p-1 rounded-[12px] fv-glass">
-              <button
-                type="button"
-                onClick={() => setStageTab('video')}
-                className={`relative h-8 px-3 rounded-[9px] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-                  stageTab === 'video' ? 'text-[#F8F4E9]' : 'text-[var(--fv-ink)]'
-                }`}
-              >
+      {/* Main Adaptive Workspace: Stage + Optional Participant Strip + Contextual Side Panel */}
+      <div ref={workspaceRowRef} className="relative z-10 flex-1 min-h-0 flex flex-row overflow-hidden">
+        <div
+          style={{ order: zoneOrderMap.stage * 10 }}
+          className={`flex-1 min-w-0 flex overflow-hidden ${
+            showParticipantStripOnStage && personalLayout.stripPlacement === 'bottom' ? 'flex-col' : 'flex-row'
+          }`}
+        >
+          <section className="flex-1 min-w-0 min-h-0 flex flex-col p-2 sm:p-3 gap-2 overflow-hidden">
+            {/* Compact Mobile Stage Switcher (only shown when board/file exist or on video switcher) */}
+            {!stageFullscreen && (session?.enabledTools?.['whiteboard'] !== false || activeFilePreview || activePresentationAsset) && (
+              <div className="flex items-center justify-between gap-2 shrink-0 md:hidden">
+                <div className="inline-flex items-center gap-1 p-0.5 rounded-[11px] bg-[var(--meeting-surface)] border border-[var(--meeting-border)] overflow-x-auto max-w-full fv-palette-scroll-hide">
+                  <button
+                    type="button"
+                    onClick={() => setStageTab('video')}
+                    aria-pressed={stageTab === 'video'}
+                    className={`min-h-[38px] px-2.5 rounded-[9px] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
+                      stageTab === 'video' ? 'bg-[var(--vornroom-plum)] text-white' : 'text-[var(--meeting-muted)]'
+                    }`}
+                  >
+                    <LayoutGrid className="w-3.5 h-3.5" />
+                    <span>{isFa ? 'ویدیو' : 'Stage'}</span>
+                  </button>
+                  {session?.enabledTools?.['whiteboard'] !== false && (
+                    <button
+                      type="button"
+                      onClick={() => setStageTab('whiteboard')}
+                      aria-pressed={stageTab === 'whiteboard'}
+                      className={`min-h-[38px] px-2.5 rounded-[9px] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
+                        stageTab === 'whiteboard' ? 'bg-[var(--vornroom-plum)] text-white' : 'text-[var(--meeting-muted)]'
+                      }`}
+                    >
+                      <PenTool className="w-3.5 h-3.5" />
+                      <span>{isFa ? 'تخته' : 'Board'}</span>
+                    </button>
+                  )}
+                  {(activeFilePreview || activePresentationAsset) && (
+                    <button
+                      type="button"
+                      onClick={() => setStageTab('file')}
+                      aria-pressed={stageTab === 'file'}
+                      className={`min-h-[38px] px-2.5 rounded-[9px] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
+                        stageTab === 'file' ? 'bg-[var(--vornroom-plum)] text-white' : 'text-[var(--meeting-muted)]'
+                      }`}
+                    >
+                      <FileText className="w-3.5 h-3.5" />
+                      <span className="truncate max-w-[105px]">
+                        {activeFilePreview?.asset.filename || activePresentationAsset?.filename}
+                      </span>
+                    </button>
+                  )}
+                </div>
                 {stageTab === 'video' && (
-                  <motion.span layoutId="liveStageTab" className="absolute inset-0 rounded-[9px] vd-btn-primary -z-0" />
+                  <Button variant="secondary" size="xs" className="min-h-[38px]" onClick={() => setLayoutMode(layoutMode === 'grid' ? 'speaker' : 'grid')}>
+                    {layoutMode === 'grid' ? (isFa ? 'سخنران' : 'Speaker') : isFa ? 'شبکه‌ای' : 'Grid'}
+                  </Button>
                 )}
-                <LayoutGrid className="w-3.5 h-3.5 relative z-10" />
-                <span className="relative z-10">{isFa ? 'ویدیو' : 'Video Stage'}</span>
-              </button>
+              </div>
+            )}
 
-              {session?.enabledTools?.['whiteboard'] !== false && (
+            {stageFullscreen && (
+              <div className="flex items-center justify-between gap-2 shrink-0">
+                <span className="text-xs font-medium text-[var(--meeting-muted)] truncate">{session?.title}</span>
                 <button
                   type="button"
-                  onClick={() => setStageTab('whiteboard')}
-                  className={`relative h-8 px-3 rounded-[9px] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-                    stageTab === 'whiteboard' ? 'text-[#F8F4E9]' : 'text-[var(--fv-ink)]'
-                  }`}
+                  onClick={() => setStageFullscreen(false)}
+                  aria-label={isFa ? 'خروج از تمام‌صفحه' : 'Exit fullscreen stage'}
+                  className="min-h-[40px] px-3 rounded-[10px] bg-[var(--meeting-surface-elevated)] border border-[var(--meeting-border-strong)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
                 >
-                  {stageTab === 'whiteboard' && (
-                    <motion.span layoutId="liveStageTab" className="absolute inset-0 rounded-[9px] vd-btn-primary -z-0" />
-                  )}
-                  <PenTool className="w-3.5 h-3.5 relative z-10" />
-                  <span className="relative z-10">{isFa ? 'تخته سفید' : 'Whiteboard'}</span>
+                  <Minimize2 className="w-3.5 h-3.5" />
+                  <span>{isFa ? 'خروج از تمام‌صفحه' : 'Exit Full Stage'}</span>
                 </button>
+              </div>
+            )}
+
+            {!stageFullscreen && stageTab === 'video' && (
+              <div className="hidden md:flex items-center justify-end gap-2 shrink-0">
+                <Button variant="secondary" size="xs" onClick={() => setLayoutMode(layoutMode === 'grid' ? 'speaker' : 'grid')}>
+                  {layoutMode === 'grid' ? (isFa ? 'نمای سخنران' : 'Speaker View') : isFa ? 'نمای شبکه‌ای' : 'Grid View'}
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  iconOnly
+                  aria-label={isFa ? 'بزرگ‌نمایی صحنه' : 'Expand stage'}
+                  onClick={() => setStageFullscreen(true)}
+                >
+                  <Maximize2 className="w-3.5 h-3.5" />
+                </Button>
+              </div>
+            )}
+
+            {/* Stage Content */}
+            <div className="relative flex-1 min-h-0 overflow-hidden">
+              {stageTab === 'whiteboard' && (
+                <Suspense fallback={<StageLoadingFallback label={isFa ? 'در حال بارگذاری تخته سفید…' : 'Loading whiteboard…'} />}>
+                  <LazyWhiteboardCanvas
+                    ops={wbOps}
+                    canDraw={canDrawWhiteboard}
+                    locale={locale}
+                    authorKey={me?.participantKey || ''}
+                    remoteDrafts={remoteDrafts}
+                    remoteLasers={remoteLasers}
+                    syncedPageIndex={syncedWbPage}
+                    onEmitOp={(op) =>
+                      emitWs('wb:op', {
+                        pageIndex: op.pageIndex,
+                        objectId: op.objectId,
+                        opType: op.opType,
+                        data: op.payload,
+                      })
+                    }
+                    onEmitDraft={(pageIndex: number, objectId: string, shape: BoardShape | null) =>
+                      emitWs('wb:draft', {
+                        pageIndex,
+                        objectId,
+                        shape,
+                      })
+                    }
+                    onEmitLaser={(pageIndex: number, x: number, y: number, active: boolean) =>
+                      emitWs('wb:laser', {
+                        pageIndex,
+                        x,
+                        y,
+                        active,
+                      })
+                    }
+                    onEmitPageChange={(pageIndex: number) => {
+                      if (isHostOrMod) {
+                        emitWs('wb:page', { pageIndex });
+                      }
+                    }}
+                    onUploadBackdrop={isHostOrMod ? handleUploadWhiteboardBackdrop : undefined}
+                  />
+                </Suspense>
               )}
 
-              {activeFilePreview && (
-                <button
-                  type="button"
-                  onClick={() => setStageTab('file')}
-                  className={`relative h-8 px-3 rounded-[9px] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-                    stageTab === 'file' ? 'text-[#F8F4E9]' : 'text-[var(--fv-ink)]'
-                  }`}
-                >
-                  {stageTab === 'file' && (
-                    <motion.span layoutId="liveStageTab" className="absolute inset-0 rounded-[9px] vd-btn-primary -z-0" />
-                  )}
-                  <FileText className="w-3.5 h-3.5 relative z-10" />
-                  <span className="truncate max-w-[140px] relative z-10">{activeFilePreview.asset.filename}</span>
-                </button>
-              )}
-            </div>
-
-            {stageTab === 'video' && (
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setLayoutMode(layoutMode === 'grid' ? 'speaker' : 'grid')}
-                  className="h-8 px-3 rounded-[9px] fv-glass text-xs font-medium cursor-pointer"
-                >
-                  {layoutMode === 'grid'
-                    ? isFa
-                      ? 'نمای سخنران'
-                      : 'Speaker View'
-                    : isFa
-                      ? 'نمای شبکه‌ای'
-                      : 'Grid View'}
-                </button>
-              </div>
-            )}
-          </div>
-
-          {/* Stage Canvas Content */}
-          <div className="relative flex-1 min-h-0 overflow-hidden">
-            {stageTab === 'whiteboard' && (
-              <WhiteboardCanvas
-                ops={wbOps}
-                canDraw={canDrawWhiteboard}
-                locale={locale}
-                authorKey={me?.participantKey || ''}
-                remoteDrafts={remoteDrafts}
-                remoteLasers={remoteLasers}
-                syncedPageIndex={syncedWbPage}
-                onEmitOp={(op) =>
-                  emitWs('wb:op', {
-                    pageIndex: op.pageIndex,
-                    objectId: op.objectId,
-                    opType: op.opType,
-                    data: op.payload,
-                  })
-                }
-                onEmitDraft={(pageIndex: number, objectId: string, shape: BoardShape | null) =>
-                  emitWs('wb:draft', {
-                    pageIndex,
-                    objectId,
-                    shape,
-                  })
-                }
-                onEmitLaser={(pageIndex: number, x: number, y: number, active: boolean) =>
-                  emitWs('wb:laser', {
-                    pageIndex,
-                    x,
-                    y,
-                    active,
-                  })
-                }
-                onEmitPageChange={(pageIndex: number) => {
-                  if (isHostOrMod) {
-                    emitWs('wb:page', { pageIndex });
-                  }
-                }}
-                onUploadBackdrop={isHostOrMod ? handleUploadWhiteboardBackdrop : undefined}
-              />
-            )}
-
-            {stageTab === 'file' && activeFilePreview && (
-              <div className="h-full flex flex-col rounded-[22px] overflow-hidden fv-glass">
-                <div className="px-4 py-2 border-b border-[var(--fv-border)] flex items-center justify-between text-xs">
-                  <span className="font-semibold">{activeFilePreview.asset.filename}</span>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setFitWidth(!fitWidth)}
-                      className="px-2.5 py-1 rounded-[7px] fv-glass-blue cursor-pointer"
-                    >
-                      {fitWidth ? (isFa ? 'اندازه واقعی' : 'Actual Size') : isFa ? 'هم‌اندازه صفحه' : 'Fit Width'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveFilePreview(null);
-                        setStageTab('video');
-                      }}
-                      className="px-2.5 py-1 rounded-[7px] text-rose-500 cursor-pointer"
-                    >
-                      {isFa ? 'بستن' : 'Close'}
-                    </button>
-                  </div>
-                </div>
-                <div className="flex-1 overflow-auto flex items-center justify-center bg-black/5 dark:bg-black/25 p-4">
-                  {activeFilePreview.asset.mimeType.startsWith('image/') ? (
-                    <img
-                      src={activeFilePreview.url}
-                      alt={activeFilePreview.asset.filename}
-                      className={fitWidth ? 'max-w-full max-h-full object-contain' : 'max-w-none'}
-                    />
-                  ) : (
-                    <iframe
-                      title={activeFilePreview.asset.filename}
-                      src={activeFilePreview.url}
-                      className="w-full h-full min-h-[320px] rounded-[12px] border-0 bg-white"
-                    />
-                  )}
-                </div>
-              </div>
-            )}
-
-            {stageTab === 'video' && (
-              <div className={`h-full min-h-0 flex gap-2.5 overflow-hidden ${screenSharing ? 'flex-col lg:flex-row' : 'flex-col'}`}>
-                {screenSharing && (
-                  <div className="relative flex-[2.2] min-h-0 min-w-0 rounded-[20px] overflow-hidden bg-[#140819] border border-[#F6DBC0]/40 shadow-xl flex items-center justify-center">
-                    <video
-                      ref={(el) => {
-                        screenVideoRef.current = el;
-                        if (el && screenStreamRef.current && el.srcObject !== screenStreamRef.current) {
-                          el.srcObject = screenStreamRef.current;
-                        }
-                      }}
-                      autoPlay
-                      playsInline
-                      muted
-                      className="w-full h-full object-contain"
-                    />
-                    <div className="absolute top-3 start-3 px-3 py-1 rounded-[8px] vd-btn-primary text-xs font-medium">
-                      {isFa ? 'در حال اشتراک صفحه' : 'Sharing screen'}
-                    </div>
-                  </div>
-                )}
-
-                <div
-                  ref={cameraGridHostRef}
-                  className="flex-1 min-h-0 min-w-0 overflow-hidden grid gap-2"
-                  style={
-                    layoutMode === 'speaker' && stageCapParticipants.length > 1
-                      ? {
-                          gridTemplateColumns: '1fr',
-                          gridTemplateRows: 'minmax(0, 3fr) minmax(0, 1fr)',
-                        }
-                      : {
-                          gridTemplateColumns: `repeat(${gridCounts.cols}, minmax(0, 1fr))`,
-                          gridTemplateRows: `repeat(${gridCounts.rows}, minmax(0, 1fr))`,
-                        }
-                  }
-                >
-                  {layoutMode === 'speaker' && stageCapParticipants.length > 1 ? (
-                    <>
-                      {[stageCapParticipants[0]].map((p) => {
-                        const isMe = p.id === me?.id;
-                        const remoteStream = remoteStreams[p.participantKey];
-                        const showLocalCam =
-                          isMe &&
-                          camEnabled &&
-                          !audioOnly &&
-                          localStreamRef.current &&
-                          localStreamRef.current.getVideoTracks().length > 0;
-                        const showRemoteCam = !isMe && remoteStream && p.videoEnabled && !audioOnly;
-
-                        return (
-                          <div
-                            key={p.id}
-                            className={`relative min-h-0 min-w-0 w-full h-full rounded-[20px] overflow-hidden bg-[#140819]/90 backdrop-blur-xl border border-[#F6DBC0]/45 ring-1 flex items-center justify-center shadow-lg transition-shadow ${
-                              speakingKey === p.participantKey
-                                ? 'ring-2 ring-emerald-400 shadow-[0_0_0_1px_rgba(52,211,153,0.5)]'
-                                : 'ring-[#935073]/30'
-                            }`}
-                          >
-                            {showLocalCam ? (
-                              <video
-                                ref={(el) => {
-                                  localVideoRef.current = el;
-                                  if (el && localStreamRef.current && el.srcObject !== localStreamRef.current) {
-                                    el.srcObject = localStreamRef.current;
-                                  }
-                                }}
-                                autoPlay
-                                playsInline
-                                muted
-                                className="w-full h-full object-contain scale-x-[-1]"
-                              />
-                            ) : showRemoteCam ? (
-                              <RemoteVideo stream={remoteStream} speakerId={selectedSpeakerId} />
-                            ) : (
-                              <div className="flex flex-col items-center gap-2 text-[#F8F4E9]">
-                                <div className="w-14 h-14 rounded-full bg-gradient-to-br from-[#502D55] via-[#935073] to-[#F6DBC0]/80 flex items-center justify-center text-lg font-bold shadow-lg">
-                                  {p.displayName.slice(0, 1)}
-                                </div>
-                                <span className="text-xs text-[#DFC8BC]">
-                                  {p.audioEnabled ? (isFa ? 'فقط صدا' : 'Audio') : isFa ? 'دوربین بسته' : 'Camera off'}
-                                </span>
-                              </div>
-                            )}
-                            <div className="absolute bottom-2.5 start-2.5 end-2.5 flex items-center justify-between text-xs text-white pointer-events-none">
-                              <div className="px-2.5 py-1 rounded-[8px] bg-black/55 backdrop-blur-md border border-white/10 flex items-center gap-1.5 min-w-0">
-                                <span className="truncate max-w-[160px]">{p.displayName}</span>
-                                {p.handRaised && <Hand className="w-3.5 h-3.5 text-amber-400 shrink-0" />}
-                              </div>
-                              <div className="h-7 w-7 rounded-[8px] bg-black/55 backdrop-blur-md border border-white/10 flex items-center justify-center shrink-0">
-                                {(isMe ? micEnabled : p.audioEnabled) ? (
-                                  <Mic className="w-3.5 h-3.5 text-emerald-400" />
-                                ) : (
-                                  <MicOff className="w-3.5 h-3.5 text-rose-400" />
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })}
-                      <div
-                        className="min-h-0 min-w-0 grid gap-2 overflow-hidden"
-                        style={{
-                          gridTemplateColumns: `repeat(${speakerStripCols}, minmax(0, 1fr))`,
-                          gridTemplateRows: `repeat(${speakerStripRows}, minmax(0, 1fr))`,
-                        }}
-                      >
-                        {stageCapParticipants.slice(1).map((p) => {
-                          const isMe = p.id === me?.id;
-                          const remoteStream = remoteStreams[p.participantKey];
-                          const showLocalCam =
-                            isMe &&
-                            camEnabled &&
-                            !audioOnly &&
-                            localStreamRef.current &&
-                            localStreamRef.current.getVideoTracks().length > 0;
-                          const showRemoteCam = !isMe && remoteStream && p.videoEnabled && !audioOnly;
-                          return (
-                            <div
-                              key={p.id}
-                              className={`relative min-h-0 min-w-0 w-full h-full rounded-[16px] overflow-hidden bg-[#140819]/90 border flex items-center justify-center transition-shadow ${
-                                speakingKey === p.participantKey
-                                  ? 'border-emerald-400/80 ring-2 ring-emerald-400'
-                                  : 'border-white/10'
-                              }`}
-                            >
-                              {showLocalCam ? (
-                                <video
-                                  ref={(el) => {
-                                    localVideoRef.current = el;
-                                    if (el && localStreamRef.current && el.srcObject !== localStreamRef.current) {
-                                      el.srcObject = localStreamRef.current;
-                                    }
-                                  }}
-                                  autoPlay
-                                  playsInline
-                                  muted
-                                  className="w-full h-full object-contain scale-x-[-1]"
-                                />
-                              ) : showRemoteCam ? (
-                                <RemoteVideo stream={remoteStream} speakerId={selectedSpeakerId} />
-                              ) : (
-                                <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#502D55] via-[#935073] to-[#F6DBC0]/80 flex items-center justify-center text-sm font-bold text-[#F8F4E9]">
-                                  {p.displayName.slice(0, 1)}
-                                </div>
-                              )}
-                              <div className="absolute bottom-1.5 start-1.5 end-1.5 flex items-center justify-between text-[11px] text-white pointer-events-none">
-                                <span className="px-2 py-0.5 rounded-[6px] bg-black/55 truncate max-w-[80%]">
-                                  {p.displayName}
-                                </span>
-                                {(isMe ? micEnabled : p.audioEnabled) ? (
-                                  <Mic className="w-3 h-3 text-emerald-400 shrink-0" />
-                                ) : (
-                                  <MicOff className="w-3 h-3 text-rose-400 shrink-0" />
-                                )}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </>
-                  ) : (
-                    stageCapParticipants.map((p) => {
-                      const isMe = p.id === me?.id;
-                      const remoteStream = remoteStreams[p.participantKey];
-                      const showLocalCam =
-                        isMe &&
-                        camEnabled &&
-                        !audioOnly &&
-                        localStreamRef.current &&
-                        localStreamRef.current.getVideoTracks().length > 0;
-                      const showRemoteCam = !isMe && remoteStream && p.videoEnabled && !audioOnly;
-
-                      return (
-                        <motion.div
-                          layout
-                          key={p.id}
-                          initial={{ opacity: 0, scale: 0.96 }}
-                          animate={{ opacity: 1, scale: 1 }}
-                          className={`relative min-h-0 min-w-0 w-full h-full rounded-[18px] overflow-hidden bg-[#140819]/90 backdrop-blur-xl border flex items-center justify-center shadow-lg ${
-                            speakingKey === p.participantKey
-                              ? 'border-emerald-400/80 ring-2 ring-emerald-400'
-                              : p.role === 'host'
-                                ? 'border-[#F6DBC0]/45 ring-1 ring-[#935073]/30'
-                                : 'border-white/10'
-                          }`}
-                        >
-                          {showLocalCam ? (
-                            <video
-                              ref={(el) => {
-                                localVideoRef.current = el;
-                                if (el && localStreamRef.current && el.srcObject !== localStreamRef.current) {
-                                  el.srcObject = localStreamRef.current;
-                                }
-                              }}
-                              autoPlay
-                              playsInline
-                              muted
-                              className="w-full h-full object-contain scale-x-[-1]"
-                            />
-                          ) : showRemoteCam ? (
-                            <RemoteVideo stream={remoteStream} speakerId={selectedSpeakerId} />
-                          ) : (
-                            <div className="flex flex-col items-center gap-1.5 text-[#F8F4E9]">
-                              <div
-                                className={`${
-                                  compactTile ? 'w-10 h-10 text-sm' : 'w-14 h-14 text-lg'
-                                } rounded-full bg-gradient-to-br from-[#502D55] via-[#935073] to-[#F6DBC0]/80 flex items-center justify-center font-bold shadow-lg`}
-                              >
-                                {p.displayName.slice(0, 1)}
-                              </div>
-                              {!compactTile && (
-                                <span className="text-[11px] text-[#DFC8BC]">
-                                  {p.audioEnabled ? (isFa ? 'فقط صدا' : 'Audio') : isFa ? 'دوربین بسته' : 'Camera off'}
-                                </span>
-                              )}
-                            </div>
-                          )}
-
-                          {session?.watermarkEnabled && (
-                            <div className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-15 select-none">
-                              <span className="text-[#F6DBC0] text-lg font-bold -rotate-12">
-                                {me?.displayName}
-                              </span>
-                            </div>
-                          )}
-
-                          <div
-                            className={`absolute ${
-                              compactTile ? 'bottom-1.5 start-1.5 end-1.5 text-[11px]' : 'bottom-2.5 start-2.5 end-2.5 text-xs'
-                            } flex items-center justify-between gap-1 text-white pointer-events-none`}
-                          >
-                            <div className="px-2 py-0.5 rounded-[7px] bg-black/55 backdrop-blur-md border border-white/10 flex items-center gap-1 min-w-0">
-                              {p.role === 'host' && !compactTile && (
-                                <span className="text-[#F6DBC0] font-semibold shrink-0">
-                                  {isFa ? 'مدرس · ' : 'Host · '}
-                                </span>
-                              )}
-                              <span className="truncate max-w-[120px]">{p.displayName}</span>
-                              {p.handRaised && <Hand className="w-3 h-3 text-amber-400 shrink-0" />}
-                            </div>
-                            <div
-                              className={`${
-                                compactTile ? 'h-6 w-6' : 'h-7 w-7'
-                              } rounded-[7px] bg-black/55 backdrop-blur-md border border-white/10 flex items-center justify-center shrink-0`}
-                            >
-                              {(isMe ? micEnabled : p.audioEnabled) ? (
-                                <Mic className="w-3.5 h-3.5 text-emerald-400" />
-                              ) : (
-                                <MicOff className="w-3.5 h-3.5 text-rose-400" />
-                              )}
-                            </div>
-                          </div>
-                        </motion.div>
-                      );
-                    })
-                  )}
-                </div>
-              </div>
-            )}
-          </div>
-        </section>
-
-        {/* Contextual Side Panel (Responsive Drawer) */}
-        <AnimatePresence>
-          {sidePanel && (
-            <motion.aside
-              initial={{ opacity: 0, x: isFa ? -24 : 24 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: isFa ? -24 : 24 }}
-              transition={{ duration: 0.2 }}
-              className="w-full sm:w-80 lg:w-96 shrink-0 border-s border-[var(--fv-border)] fv-glass flex flex-col absolute sm:static inset-0 z-30"
-            >
-              <div className="h-12 px-4 border-b border-[var(--fv-border)] flex items-center justify-between shrink-0">
-                <span className="font-bold text-sm">
-                  {sidePanel === 'participants' && (isFa ? 'شرکت‌کنندگان' : 'Participants')}
-                  {sidePanel === 'chat' && (isFa ? 'گفتگو' : 'Room Chat')}
-                  {sidePanel === 'qa' && (isFa ? 'پرسش و پاسخ' : 'Q&A')}
-                  {sidePanel === 'polls' && (isFa ? 'نظرسنجی' : 'Polls')}
-                  {sidePanel === 'files' && (isFa ? 'فایل‌ها' : 'Room Files')}
-                  {sidePanel === 'breakouts' && (isFa ? 'گروه‌ها' : 'Breakout Rooms')}
-                  {sidePanel === 'ai' && (isFa ? 'خلاصه هوشمند' : 'AI Assistant')}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setSidePanel(null)}
-                  className="h-8 w-8 rounded-[8px] inline-flex items-center justify-center hover:bg-[var(--fv-glass-secondary)] cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              <div className="flex-1 overflow-y-auto fv-palette-scroll p-4 space-y-4">
-                {/* PARTICIPANTS PANEL */}
-                {sidePanel === 'participants' && (
-                  <>
-                    {isHostOrMod && (
-                      <div className="flex flex-wrap gap-2">
-                        <button
-                          type="button"
-                          onClick={() => void handleModerate('mute_all')}
-                          className="h-8 px-3 rounded-[8px] fv-glass-blue text-xs font-medium cursor-pointer"
-                        >
-                          {isFa ? 'بستن صدای همه' : 'Mute All'}
-                        </button>
-                      </div>
-                    )}
-
-                    {isHostOrMod && waitingParticipants.length > 0 && (
-                      <div className="space-y-2 p-3 rounded-[12px] fv-glass-blue border border-amber-400/40">
-                        <div className="text-xs font-bold text-amber-700 dark:text-amber-200">
-                          {isFa ? `در صف انتظار (${formatNumber(waitingParticipants.length, locale)})` : `Waiting Lobby (${waitingParticipants.length})`}
-                        </div>
-                        {waitingParticipants.map((wp) => (
-                          <div key={wp.id} className="flex items-center justify-between gap-2 text-xs">
-                            <span className="truncate">{wp.displayName}</span>
-                            <div className="flex items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() => void handleModerate('admit', wp.id)}
-                                className="px-2 py-1 rounded-[6px] bg-emerald-600 text-white cursor-pointer"
-                              >
-                                {isFa ? 'پذیرش' : 'Admit'}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void handleModerate('reject', wp.id)}
-                                className="px-2 py-1 rounded-[6px] bg-rose-600 text-white cursor-pointer"
-                              >
-                                {isFa ? 'رد' : 'Reject'}
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    {raisedHands.length > 0 && (
-                      <div className="space-y-1.5 p-3 rounded-[12px] fv-glass-blue">
-                        <div className="text-xs font-bold text-[#935073] dark:text-[#F6DBC0]">
-                          {isFa ? 'دست‌های بالا' : 'Raised Hands'}
-                        </div>
-                        {raisedHands.map((rh) => (
-                          <div key={rh.id} className="flex items-center justify-between text-xs">
-                            <span>✋ {rh.displayName}</span>
-                            {isHostOrMod && (
-                              <button
-                                type="button"
-                                onClick={() => void handleModerate('lower_hand', rh.id)}
-                                className="text-[#935073] dark:text-[#F6DBC0] underline cursor-pointer"
-                              >
-                                {isFa ? 'پایین آوردن' : 'Lower'}
-                              </button>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    <div className="space-y-2">
-                      {joinedParticipants.map((p) => (
-                        <div
-                          key={p.id}
-                          className="p-2.5 rounded-[12px] fv-glass-blue flex items-center justify-between gap-2 text-xs"
-                        >
-                          <div className="min-w-0">
-                            <div className="font-medium truncate">
-                              {p.displayName} {p.id === me?.id ? (isFa ? '(شما)' : '(You)') : ''}
-                            </div>
-                            <div className="text-[11px] text-[var(--fv-muted)]">
-                              {p.role} {p.canDrawWhiteboard ? (isFa ? '· تخته مجاز' : '· Board') : ''}
-                            </div>
-                          </div>
-                          {isHostOrMod && p.id !== me?.id && (
-                            <div className="flex items-center gap-1 shrink-0">
-                              <button
-                                type="button"
-                                title={isFa ? 'قطع/وصل میکروفون' : 'Toggle Mute'}
-                                onClick={() => void handleModerate('toggle_mute', p.id)}
-                                className="h-7 w-7 rounded-[7px] hover:bg-black/10 dark:hover:bg-white/10 inline-flex items-center justify-center cursor-pointer"
-                              >
-                                {p.micMutedByHost ? <MicOff className="w-3.5 h-3.5 text-rose-500" /> : <Mic className="w-3.5 h-3.5" />}
-                              </button>
-                              <button
-                                type="button"
-                                title={isFa ? 'قطع/وصل دوربین' : 'Toggle Cam'}
-                                onClick={() => void handleModerate('toggle_cam', p.id)}
-                                className="h-7 w-7 rounded-[7px] hover:bg-black/10 dark:hover:bg-white/10 inline-flex items-center justify-center cursor-pointer"
-                              >
-                                {p.camDisabledByHost ? <VideoOff className="w-3.5 h-3.5 text-rose-500" /> : <Video className="w-3.5 h-3.5" />}
-                              </button>
-                              <button
-                                type="button"
-                                title={isFa ? 'اجازه تخته سفید' : 'Grant Whiteboard'}
-                                onClick={() => void handleModerate('toggle_whiteboard', p.id)}
-                                className={`h-7 w-7 rounded-[7px] hover:bg-black/10 dark:hover:bg-white/10 inline-flex items-center justify-center cursor-pointer ${
-                                  p.canDrawWhiteboard ? 'text-[#935073] dark:text-[#F6DBC0]' : ''
-                                }`}
-                              >
-                                <PenTool className="w-3.5 h-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                title={isFa ? 'اخراج' : 'Remove'}
-                                onClick={() => void handleModerate('remove', p.id)}
-                                className="h-7 w-7 rounded-[7px] text-rose-500 hover:bg-rose-500/10 inline-flex items-center justify-center cursor-pointer"
-                              >
-                                <UserMinus className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  </>
-                )}
-
-                {/* CHAT PANEL */}
-                {sidePanel === 'chat' && (
-                  <div className="flex flex-col h-full gap-3">
-                    {(session?.privateChatEnabled || isHostOrMod) && (
-                      <select
-                        aria-label="Chat recipient"
-                        value={chatRecipientKey}
-                        onChange={(e) => setChatRecipientKey(e.target.value)}
-                        className="h-9 px-2.5 rounded-[9px] vd-surface-input text-xs"
-                      >
-                        <option value="">{isFa ? 'همه اعضا' : 'Everyone (Public)'}</option>
-                        {joinedParticipants
-                          .filter((p) => p.id !== me?.id)
-                          .map((p) => (
-                            <option key={p.id} value={p.participantKey}>
-                              {isFa ? `خصوصی به ${p.displayName}` : `Direct: ${p.displayName}`}
-                            </option>
-                          ))}
-                      </select>
-                    )}
-
-                    <div className="flex-1 space-y-2.5 overflow-y-auto">
-                      {chatMsgs.map((m) => {
-                        const decoded = decryptedChatMap[m.id];
-                        const displayBody = decoded ? decoded.text : m.body;
-                        const isEnc = decoded?.encrypted || isEncryptedPayload(m.body);
-                        return (
-                          <div
-                            key={m.id}
-                            className={`p-2.5 rounded-[12px] text-xs space-y-1 fv-glass-blue ${
-                              m.recipientKey ? 'border-[#935073]/50' : ''
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-semibold flex items-center gap-1">
-                                <span>
-                                  {m.senderName} {m.recipientKey ? (isFa ? '(خصوصی)' : '(Private)') : ''}
-                                </span>
-                                {isEnc && <Lock className="w-3 h-3 text-emerald-500" />}
-                              </span>
-                              {isHostOrMod && !m.deleted && (
-                                <button
-                                  type="button"
-                                  onClick={() => emitWs('chat:delete', { messageId: m.id })}
-                                  className="text-rose-500 cursor-pointer"
-                                >
-                                  <Trash2 className="w-3 h-3" />
-                                </button>
-                              )}
-                            </div>
-                            <div className={m.deleted ? 'italic text-[var(--fv-muted)]' : 'leading-relaxed'}>
-                              {m.deleted ? (isFa ? 'این پیام پاک شد' : 'Message removed') : displayBody}
-                            </div>
-                          </div>
-                        );
-                      })}
-                      <div ref={chatEndRef} />
-                    </div>
-
-                    <form onSubmit={handleSendChat} className="flex items-center gap-2 pt-2 border-t border-[var(--fv-border)]">
-                      <input
-                        value={chatInput}
-                        onChange={(e) => setChatInput(e.target.value)}
-                        placeholder={isFa ? 'یه پیام بنویس…' : 'Write a message...'}
-                        className="flex-1 h-10 px-3 rounded-[10px] vd-surface-input text-xs"
-                      />
-                      <button
-                        type="submit"
-                        className="h-10 w-10 rounded-[10px] vd-btn-primary inline-flex items-center justify-center cursor-pointer"
-                      >
-                        <Send className="w-4 h-4" />
-                      </button>
-                    </form>
-                  </div>
-                )}
-
-                {/* Q&A PANEL */}
-                {sidePanel === 'qa' && (
-                  <div className="space-y-4">
-                    <form onSubmit={handleSubmitQa} className="space-y-2">
-                      <textarea
-                        rows={2}
-                        value={qaInput}
-                        onChange={(e) => setQaInput(e.target.value)}
-                        placeholder={isFa ? 'سؤالت رو بنویس…' : 'Ask a question...'}
-                        className="w-full p-2.5 rounded-[10px] vd-surface-input text-xs"
-                      />
-                      <div className="flex items-center justify-between">
-                        <label className="flex items-center gap-1.5 text-xs">
-                          <input
-                            type="checkbox"
-                            checked={qaAnonymous}
-                            onChange={(e) => setQaAnonymous(e.target.checked)}
-                          />
-                          <span>{isFa ? 'ناشناس بپرس' : 'Ask anonymously'}</span>
-                        </label>
-                        <button
-                          type="submit"
-                          className="h-8 px-3 rounded-[8px] vd-btn-primary text-xs font-medium cursor-pointer"
-                        >
-                          {isFa ? 'ارسال' : 'Submit'}
-                        </button>
-                      </div>
-                    </form>
-
-                    <div className="space-y-2.5">
-                      {qaList
-                        .filter((q) => isHostOrMod || q.status !== 'dismissed')
-                        .map((q) => (
-                          <div
-                            key={q.id}
-                            className="p-3 rounded-[12px] fv-glass-blue space-y-2 text-xs"
-                          >
-                            <div className="flex items-center justify-between">
-                              <span className="font-semibold">{q.authorName}</span>
-                              <button
-                                type="button"
-                                onClick={() => void handleUpdateQa(q.id, { action: 'upvote' })}
-                                className="px-2 py-0.5 rounded-[6px] fv-glass text-[#935073] dark:text-[#F6DBC0] font-mono-tabular cursor-pointer"
-                              >
-                                ▲ {formatNumber(q.upvotes, locale)}
-                              </button>
-                            </div>
-                            <div className="leading-relaxed">{q.questionText}</div>
-                            {q.answerText && (
-                              <div className="p-2 rounded-[8px] fv-glass text-[var(--fv-ink)]">
-                                <strong>{isFa ? 'پاسخ:' : 'Answer:'}</strong> {q.answerText}
-                              </div>
-                            )}
-                            {isHostOrMod && (
-                              <div className="space-y-1.5 pt-1">
-                                <div className="flex items-center gap-1.5">
-                                  <input
-                                    value={qaAnswerDrafts[q.id] || ''}
-                                    onChange={(e) => setQaAnswerDrafts({ ...qaAnswerDrafts, [q.id]: e.target.value })}
-                                    placeholder={isFa ? 'پاسخ...' : 'Write answer...'}
-                                    className="flex-1 h-7 px-2 rounded-[6px] vd-surface-input"
-                                  />
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      void handleUpdateQa(q.id, {
-                                        status: 'answered',
-                                        answerText: qaAnswerDrafts[q.id] || '',
-                                      })
-                                    }
-                                    className="h-7 px-2 rounded-[6px] vd-btn-primary cursor-pointer"
-                                  >
-                                    {isFa ? 'ثبت' : 'Answer'}
-                                  </button>
-                                </div>
-                                <div className="flex items-center gap-2 text-[11px]">
-                                  <button
-                                    type="button"
-                                    onClick={() => void handleUpdateQa(q.id, { status: 'approved' })}
-                                    className="text-emerald-600 dark:text-emerald-400 cursor-pointer"
-                                  >
-                                    {isFa ? 'تایید' : 'Approve'}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => void handleUpdateQa(q.id, { status: 'dismissed' })}
-                                    className="text-rose-500 cursor-pointer"
-                                  >
-                                    {isFa ? 'رد' : 'Dismiss'}
-                                  </button>
-                                </div>
-                              </div>
-                            )}
-                          </div>
-                        ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* POLLS & QUICK QUIZ */}
-                {sidePanel === 'polls' && (
-                  <div className="space-y-4">
-                    {isHostOrMod && (
-                      <form onSubmit={handleCreatePoll} className="p-3 rounded-[14px] fv-glass-blue space-y-2.5 text-xs">
-                        <div className="font-bold">{isFa ? 'نظرسنجی جدید' : 'Create Poll'}</div>
-                        <input
-                          required
-                          value={pollQuestion}
-                          onChange={(e) => setPollQuestion(e.target.value)}
-                          placeholder={isFa ? 'متن سوال...' : 'Question text...'}
-                          className="w-full h-9 px-2.5 rounded-[8px] vd-surface-input"
-                        />
-                        <textarea
-                          required
-                          rows={3}
-                          value={pollOptionsText}
-                          onChange={(e) => setPollOptionsText(e.target.value)}
-                          placeholder={isFa ? 'هر گزینه در یک خط...' : 'One option per line...'}
-                          className="w-full p-2.5 rounded-[8px] vd-surface-input"
-                        />
-                        <div className="flex flex-wrap gap-3">
-                          <label className="flex items-center gap-1">
-                            <input type="checkbox" checked={pollAllowMulti} onChange={(e) => setPollAllowMulti(e.target.checked)} />
-                            <span>{isFa ? 'چند انتخابی' : 'Multi-select'}</span>
-                          </label>
-                          <label className="flex items-center gap-1">
-                            <input type="checkbox" checked={pollIsQuiz} onChange={(e) => setPollIsQuiz(e.target.checked)} />
-                            <span>{isFa ? 'آزمون' : 'Quick Quiz'}</span>
-                          </label>
-                        </div>
-                        {pollIsQuiz && (
-                          <div className="flex items-center gap-2">
-                            <span>{isFa ? 'گزینه درست (از ۰):' : 'Correct index (0-based):'}</span>
-                            <input
-                              type="number"
-                              min={0}
-                              value={pollCorrectIdx}
-                              onChange={(e) => setPollCorrectIdx(Number(e.target.value))}
-                              className="w-16 h-8 px-2 rounded-[7px] vd-surface-input"
-                            />
-                            <input
-                              type="number"
-                              min={10}
-                              placeholder={isFa ? 'زمان (ثانیه)' : 'Timer (s)'}
-                              value={pollTimer}
-                              onChange={(e) => setPollTimer(e.target.value)}
-                              className="w-24 h-8 px-2 rounded-[7px] vd-surface-input"
-                            />
-                          </div>
-                        )}
-                        {pollFormError && <div className="text-rose-500 text-[11px]">{pollFormError}</div>}
-                        <button type="submit" className="w-full h-9 rounded-[9px] vd-btn-primary font-semibold cursor-pointer">
-                          {isFa ? 'ارسال نظرسنجی' : 'Launch Poll'}
-                        </button>
-                      </form>
-                    )}
-
-                    {pollsList.map((poll) => (
-                      <div key={poll.id} className="p-3 rounded-[14px] fv-glass-blue space-y-2.5 text-xs">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-bold">{poll.question}</span>
-                          <span className="text-[11px] text-[var(--fv-muted)]">
-                            {poll.status === 'open' ? (isFa ? 'باز' : 'Open') : isFa ? 'بسته' : 'Closed'}
-                          </span>
-                        </div>
-
-                        <div className="space-y-1.5">
-                          {poll.options.map((opt, idx) => {
-                            const count = poll.counts[idx] || 0;
-                            const pct = poll.totalResponses > 0 ? Math.round((count / poll.totalResponses) * 100) : 0;
-                            const selected = poll.mySelection?.includes(idx);
-                            const isCorrect = poll.status === 'closed' && poll.isQuiz && poll.correctOptionIndex === idx;
-
-                            return (
-                              <button
-                                key={idx}
-                                type="button"
-                                disabled={poll.status !== 'open'}
-                                onClick={() => void handleVotePoll(poll, idx)}
-                                className={`w-full text-start p-2 rounded-[9px] border relative overflow-hidden cursor-pointer ${
-                                  selected
-                                    ? 'border-[#935073]'
-                                    : isCorrect
-                                      ? 'border-emerald-500'
-                                      : 'border-[var(--fv-border)]'
-                                }`}
-                              >
-                                <div
-                                  className="absolute inset-y-0 start-0 opacity-25"
-                                  style={{
-                                    width: `${pct}%`,
-                                    backgroundImage:
-                                      idx % 2 === 0
-                                        ? 'linear-gradient(45deg, #502D55 25%, #935073 25%, #935073 50%, #502D55 50%, #502D55 75%, #935073 75%)'
-                                        : undefined,
-                                    backgroundSize: '12px 12px',
-                                    backgroundColor: '#935073',
-                                  }}
-                                />
-                                <div className="relative flex items-center justify-between gap-2">
-                                  <span>
-                                    {opt} {isCorrect ? '✓' : ''}
-                                  </span>
-                                  <span className="font-mono-tabular">
-                                    {formatNumber(pct, locale)}% ({formatNumber(count, locale)})
-                                  </span>
-                                </div>
-                              </button>
-                            );
-                          })}
-                        </div>
-
-                        {isHostOrMod && poll.status === 'open' && (
-                          <button
-                            type="button"
-                            onClick={() => void roomFetch(`/api/rooms/${sessionId}/polls/${poll.id}/close`, { method: 'POST' }).then(loadRoomState)}
-                            className="text-rose-500 underline cursor-pointer"
-                          >
-                            {isFa ? 'بستن نظرسنجی' : 'Close Poll'}
-                          </button>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {/* FILES PANEL */}
-                {sidePanel === 'files' && (
-                  <div className="space-y-4 text-xs">
-                    {isHostOrMod && (
-                      <div className="p-3 rounded-[14px] fv-glass-blue space-y-2.5">
-                        <div className="font-bold">{isFa ? 'آپلود جزوه (PDF / عکس)' : 'Upload Slides or PDF'}</div>
-                        <div className="flex flex-wrap gap-3">
-                          <select
-                            value={uploadVisibility}
-                            onChange={(e) => setUploadVisibility(e.target.value as 'room_shared' | 'private')}
-                            className="h-8 px-2 rounded-[7px] vd-surface-input"
-                          >
-                            <option value="room_shared">{isFa ? 'برای همه' : 'Shared with Room'}</option>
-                            <option value="private">{isFa ? 'فقط خودم' : 'Private to Host'}</option>
-                          </select>
-                          <label className="flex items-center gap-1">
-                            <input
-                              type="checkbox"
-                              checked={uploadAllowDownload}
-                              onChange={(e) => setUploadAllowDownload(e.target.checked)}
-                            />
-                            <span>{isFa ? 'اجازه دانلود' : 'Allow download'}</span>
-                          </label>
-                        </div>
-                        <label className="h-9 px-3 rounded-[9px] vd-btn-primary font-semibold inline-flex items-center gap-1.5 cursor-pointer">
-                          <Upload className="w-3.5 h-3.5" />
-                          <span>{isFa ? 'انتخاب فایل' : 'Select File'}</span>
-                          <input type="file" accept=".pdf,image/png,image/jpeg,image/webp" onChange={handleUploadFile} className="hidden" />
-                        </label>
-                        {fileError && <div className="text-rose-500">{fileError}</div>}
-                      </div>
-                    )}
-
-                    <div className="space-y-2">
-                      {assets.map((a) => (
-                        <div
-                          key={a.id}
-                          className="p-3 rounded-[12px] fv-glass-blue flex items-center justify-between gap-2"
-                        >
-                          <div className="min-w-0">
-                            <div className="font-medium truncate">{a.filename}</div>
-                            <div className="text-[11px] text-[var(--fv-muted)]">
-                              {a.visibility === 'private' ? (isFa ? 'خصوصی' : 'Private') : isFa ? 'عمومی' : 'Shared'} ·{' '}
-                              {formatNumber(Math.round(a.sizeBytes / 1024), locale)} KB
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => void handleOpenAsset(a)}
-                              className="px-2.5 py-1 rounded-[7px] vd-btn-primary cursor-pointer"
-                            >
-                              {isFa ? 'نمایش' : 'Present'}
-                            </button>
-                            {(a.allowDownload || isHostOrMod) && (
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  const r = await roomFetch(`/api/rooms/${sessionId}/files/${a.id}/signed-url`);
-                                  const d = await r.json();
-                                  if (d.url) {
-                                    const link = document.createElement('a');
-                                    link.href = d.url;
-                                    link.download = a.filename;
-                                    link.click();
-                                  }
-                                }}
-                                className="h-7 w-7 rounded-[7px] fv-glass inline-flex items-center justify-center cursor-pointer"
-                              >
-                                <Download className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* BREAKOUT ROOMS */}
-                {sidePanel === 'breakouts' && (
-                  <div className="space-y-4 text-xs">
-                    {isHostOrMod && breakouts.length === 0 && (
-                      <form onSubmit={handleCreateBreakouts} className="p-3 rounded-[14px] fv-glass-blue space-y-2.5">
-                        <div className="font-bold">{isFa ? 'ساخت گروه‌ها' : 'Create Breakout Rooms'}</div>
-                        <textarea
-                          rows={3}
-                          value={breakoutNamesText}
-                          onChange={(e) => setBreakoutNamesText(e.target.value)}
-                          className="w-full p-2.5 rounded-[8px] vd-surface-input"
-                        />
-                        <label className="flex items-center gap-1.5">
-                          <input
-                            type="checkbox"
-                            checked={breakoutAutoAssign}
-                            onChange={(e) => setBreakoutAutoAssign(e.target.checked)}
-                          />
-                          <span>{isFa ? 'تقسیم خودکار اعضا' : 'Auto-assign participants'}</span>
-                        </label>
-                        <button type="submit" className="w-full h-9 rounded-[9px] vd-btn-primary font-semibold cursor-pointer">
-                          {isFa ? 'ساخت گروه‌ها' : 'Open Breakout Rooms'}
-                        </button>
-                      </form>
-                    )}
-
-                    {breakouts.map((b) => {
-                      const members = joinedParticipants.filter((p) => p.breakoutRoomId === b.id);
-                      return (
-                        <div key={b.id} className="p-3 rounded-[12px] fv-glass-blue space-y-2">
-                          <div className="flex items-center justify-between">
-                            <span className="font-bold">{b.name}</span>
-                            {b.helpRequested && (
-                              <span className="text-amber-500 font-semibold">
-                                {isFa ? 'درخواست کمک!' : 'Help Requested!'}
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-[11px] text-[var(--fv-muted)]">
-                            {members.map((m) => m.displayName).join('، ') || (isFa ? 'خالی' : 'Empty')}
-                          </div>
-                          {isHostOrMod && (
-                            <div className="flex items-center gap-2 pt-1">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void roomFetch(`/api/rooms/${sessionId}/breakouts/assign`, {
-                                    method: 'POST',
-                                    body: JSON.stringify({ participantId: me?.id, breakoutRoomId: b.id }),
-                                  }).then(loadRoomState)
-                                }
-                                className="px-2.5 py-1 rounded-[7px] vd-btn-primary cursor-pointer"
-                              >
-                                {isFa ? 'ورود به گروه' : 'Visit Room'}
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-
-                    {isHostOrMod && breakouts.length > 0 && (
-                      <div className="space-y-2.5 pt-2 border-t border-[var(--fv-border)]">
-                        <div className="flex items-center gap-1.5">
-                          <input
-                            value={broadcastText}
-                            onChange={(e) => setBroadcastText(e.target.value)}
-                            placeholder={isFa ? 'پیام به همه گروه‌ها...' : 'Broadcast to all breakouts...'}
-                            className="flex-1 h-9 px-2.5 rounded-[8px] vd-surface-input"
-                          />
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              if (!broadcastText.trim()) return;
-                              const r = await roomFetch(`/api/rooms/${sessionId}/breakouts/broadcast`, {
-                                method: 'POST',
-                                body: JSON.stringify({ message: broadcastText.trim() }),
-                              });
-                              if (!r.ok) {
-                                showNotice(isFa ? 'پیام نرفت.' : 'Broadcast failed.');
-                                return;
-                              }
-                              setBroadcastText('');
-                            }}
-                            className="h-9 px-3 rounded-[8px] vd-btn-primary cursor-pointer"
-                          >
-                            {isFa ? 'ارسال' : 'Send'}
-                          </button>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const r = await roomFetch(`/api/rooms/${sessionId}/breakouts/close`, { method: 'POST' });
-                            if (r.ok) void loadRoomState();
-                            else showNotice(isFa ? 'گروه‌ها بسته نشدن.' : 'Unable to close breakouts.');
-                          }}
-                          className="w-full h-9 rounded-[9px] bg-rose-600 text-white font-semibold cursor-pointer"
-                        >
-                          {isFa ? 'بستن همه گروه‌ها' : 'Close All Breakouts'}
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* AI ASSISTANT (CONSENT-GATED) */}
-                {sidePanel === 'ai' && (
-                  <div className="space-y-4 text-xs">
-                    <div className="p-3.5 rounded-[14px] fv-glass-blue space-y-2">
-                      <div className="font-bold flex items-center gap-1.5">
-                        <Sparkles className="w-4 h-4 text-[#935073] dark:text-[#F6DBC0]" />
-                        <span>{isFa ? 'خلاصه با اجازه میزبان' : 'Consent-Gated AI'}</span>
-                      </div>
-                      <p className="text-[11px] leading-relaxed text-[var(--fv-muted)]">
-                        {t.privacyConsentNote}
-                      </p>
-                      {isHostOrMod && (
-                        <label className="flex items-center justify-between pt-1 font-medium cursor-pointer">
-                          <span>{isFa ? 'روشن کردن هوش مصنوعی' : 'Enable AI for this session'}</span>
-                          <input
-                            type="checkbox"
-                            checked={Boolean(session?.aiConsentEnabled)}
-                            onChange={async (e) => {
-                              const r = await roomFetch(`/api/rooms/${sessionId}/ai/consent`, {
-                                method: 'POST',
-                                body: JSON.stringify({ enabled: e.target.checked }),
-                              });
-                              if (r.ok) void loadRoomState();
-                              else showNotice(isFa ? 'وضعیت هوش مصنوعی عوض نشد.' : 'Unable to update AI consent.');
-                            }}
-                          />
-                        </label>
+              {stageTab === 'file' && (activePresentationAsset || activeFilePreview) && (
+                <Card padding="none" className="h-full flex flex-col overflow-hidden bg-[var(--meeting-surface)] border-[var(--meeting-border)]">
+                  <div className="px-4 py-2 border-b border-[var(--meeting-border)] flex items-center justify-between text-xs gap-3 shrink-0">
+                    <div className="min-w-0 flex items-center gap-2">
+                      <FileText className="w-4 h-4 shrink-0 text-[var(--vornroom-primary)]" />
+                      <span className="font-semibold truncate text-[var(--meeting-text)]">
+                        {activeFilePreview?.asset.filename || activePresentationAsset?.filename}
+                      </span>
+                      {activePresentationAsset && !activeFilePreview && (
+                        <StatusBadge tone="success">{isFa ? 'ارائه زنده' : 'Live presentation'}</StatusBadge>
                       )}
                     </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {activeFilePreview && (
+                        <Button variant="secondary" size="xs" onClick={() => setFitWidth(!fitWidth)}>
+                          {fitWidth ? (isFa ? 'اندازه واقعی' : 'Actual Size') : isFa ? 'هم‌اندازه صفحه' : 'Fit Width'}
+                        </Button>
+                      )}
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        className="text-rose-400"
+                        onClick={() => {
+                          if (activeFilePreview) {
+                            setActiveFilePreview(null);
+                            setStageTab(activePresentationAsset ? 'file' : 'video');
+                          } else if (activePresentationAsset && isHostOrMod) {
+                            emitWs('presentation:close', {});
+                            setStageTab('video');
+                          }
+                        }}
+                        disabled={Boolean(activePresentationAsset && !activeFilePreview && !isHostOrMod)}
+                        title={
+                          activePresentationAsset && !activeFilePreview && !isHostOrMod
+                            ? isFa
+                              ? 'فقط مدرس می‌تواند ارائه را ببندد'
+                              : 'Only the presenter can close the presentation'
+                            : undefined
+                        }
+                      >
+                        {isFa ? 'بستن' : 'Close'}
+                      </Button>
+                    </div>
+                  </div>
+                  <div className="flex-1 min-h-0 overflow-hidden bg-[var(--meeting-bg)] p-2 md:p-3">
+                    {activeFilePreview ? (
+                      activeFilePreview.asset.mimeType.startsWith('image/') ? (
+                        <div className="w-full h-full overflow-auto flex items-center justify-center">
+                          <img
+                            src={activeFilePreview.url}
+                            alt={activeFilePreview.asset.filename}
+                            className={fitWidth ? 'max-w-full max-h-full object-contain' : 'max-w-none'}
+                          />
+                        </div>
+                      ) : (
+                        <iframe
+                          title={activeFilePreview.asset.filename}
+                          src={activeFilePreview.url}
+                          className="w-full h-full min-h-[320px] rounded-[var(--vr-radius-md)] border-0 bg-white"
+                        />
+                      )
+                    ) : activePresentationAsset ? (
+                      presentationUrl ? (
+                        <Suspense fallback={<StageLoadingFallback label={isFa ? 'در حال بارگذاری PDF…' : 'Loading PDF viewer…'} />}>
+                          <LazyPdfPresentation
+                            asset={activePresentationAsset}
+                            url={presentationUrl}
+                            locale={locale}
+                            canDraw={canDrawWhiteboard}
+                            isPresenter={isPresenter}
+                            canSwitchViewMode={me?.role !== 'host'}
+                            authorKey={me?.participantKey || ''}
+                            presenterView={presenterView}
+                            viewMode={pdfViewMode}
+                            localView={localPdfView}
+                            onChangeViewMode={handleChangePdfViewMode}
+                            onReturnToPresenter={handleReturnToPresenter}
+                            onUpdatePresenterView={handleUpdatePresenterView}
+                            onUpdateLocalView={setLocalPdfView}
+                            ops={wbOps}
+                            remoteDrafts={remoteDrafts}
+                            remoteLasers={remoteLasers}
+                            onEmitOp={(op) =>
+                              emitWs('wb:op', {
+                                pageIndex: op.pageIndex,
+                                objectId: op.objectId,
+                                opType: op.opType,
+                                data: op.payload,
+                                documentAssetId: activePresentationAsset.id,
+                              })
+                            }
+                            onEmitDraft={(pageIndex, objectId, shape) =>
+                              emitWs('wb:draft', {
+                                pageIndex,
+                                objectId,
+                                shape,
+                                documentAssetId: activePresentationAsset.id,
+                              })
+                            }
+                            onEmitLaser={(pageIndex, x, y, active) =>
+                              emitWs('wb:laser', {
+                                pageIndex,
+                                x,
+                                y,
+                                active,
+                                documentAssetId: activePresentationAsset.id,
+                              })
+                            }
+                            isFullscreen={stageFullscreen}
+                            onToggleFullscreen={() => setStageFullscreen((v) => !v)}
+                          />
+                        </Suspense>
+                      ) : (
+                        <StageLoadingFallback
+                          label={presentationUrlError || (isFa ? 'در حال بارگذاری سند برای همه…' : 'Loading the shared presentation…')}
+                        />
+                      )
+                    ) : null}
+                  </div>
+                </Card>
+              )}
 
-                    {session?.aiConsentEnabled && isHostOrMod && (
-                      <div className="space-y-3">
-                        <div className="flex flex-wrap gap-2">
-                          <button
-                            type="button"
-                            disabled={aiBusy}
-                            onClick={() => void handleToggleAiAudioClip()}
-                            className={`h-9 px-3 rounded-[9px] font-semibold text-white cursor-pointer ${
-                              aiClipRecording ? 'bg-rose-600' : 'vd-btn-primary'
+              {stageTab === 'video' && (
+                <div className={`h-full min-h-0 flex gap-2 overflow-hidden ${screenSharing ? 'flex-col lg:flex-row' : 'flex-col'}`}>
+                  {screenSharing && (
+                    <div className="relative flex-[2.2] min-h-0 min-w-0 rounded-[16px] overflow-hidden bg-[var(--meeting-surface-card)] border border-white/15 flex items-center justify-center">
+                      <video
+                        ref={(el) => {
+                          screenVideoRef.current = el;
+                          if (el && screenStreamRef.current && el.srcObject !== screenStreamRef.current) {
+                            el.srcObject = screenStreamRef.current;
+                          }
+                        }}
+                        autoPlay
+                        playsInline
+                        muted
+                        className="w-full h-full object-contain"
+                      />
+                      <div className="absolute top-3 start-3 px-2.5 py-1 rounded-[9px] bg-[var(--vornroom-plum)] text-white text-xs font-semibold">
+                        {isFa ? 'در حال اشتراک صفحه' : 'Sharing screen'}
+                      </div>
+                    </div>
+                  )}
+
+                  {isMobileViewport && layoutMode === 'speaker' && orderedSpeakerParticipants.length > 0 ? (
+                    <div ref={cameraGridHostRef} className="flex-1 min-h-0 min-w-0 flex flex-col gap-2 overflow-hidden">
+                      <div className="flex-1 min-h-0 min-w-0">
+                        {renderTile(orderedSpeakerParticipants[0], false, true)}
+                      </div>
+                      {!stageFullscreen && orderedSpeakerParticipants.length > 1 && (
+                        orderedSpeakerParticipants.length <= 3 ? (
+                          <div
+                            className={`h-[126px] xs:h-[138px] shrink-0 grid gap-2 overflow-hidden ${
+                              orderedSpeakerParticipants.length === 2 ? 'grid-cols-1' : 'grid-cols-2'
                             }`}
                           >
-                            {aiClipRecording
-                              ? isFa
-                                ? 'توقف و تبدیل به متن'
-                                : 'Stop & Transcribe'
-                              : isFa
-                                ? 'ضبط صدا و متن'
-                                : 'Record Speech Clip'}
-                          </button>
-
-                          <label className="h-9 px-3 rounded-[9px] fv-glass-blue inline-flex items-center cursor-pointer">
-                            <span>{isFa ? 'آپلود ویس' : 'Upload Audio'}</span>
-                            <input type="file" accept="audio/*" onChange={handleUploadAudioForTranscribe} className="hidden" />
-                          </label>
-                        </div>
-
-                        <textarea
-                          rows={2}
-                          value={aiNotesOverride}
-                          onChange={(e) => setAiNotesOverride(e.target.value)}
-                          placeholder={isFa ? 'یه یادداشت اضافه (اگه خواستی)…' : 'Optional notes...'}
-                          className="w-full p-2.5 rounded-[10px] vd-surface-input"
-                        />
-
-                        <button
-                          type="button"
-                          disabled={aiBusy}
-                          onClick={() => void handleRunAiAnalysis()}
-                          className="w-full h-10 rounded-[10px] vd-btn-primary font-semibold cursor-pointer disabled:opacity-60"
-                        >
-                          {aiBusy
-                            ? isFa
-                              ? 'دارم می‌سازم…'
-                              : 'Processing...'
-                            : isFa
-                              ? 'خلاصه و نکته‌های مهم رو بساز'
-                              : 'Generate Summary & Report'}
-                        </button>
-
-                        {aiError && (
-                          <div className="p-2.5 rounded-[10px] bg-rose-500/15 text-rose-600 dark:text-rose-200">
-                            {aiError}
+                            {orderedSpeakerParticipants.slice(1).map((p) => renderTile(p, true))}
                           </div>
-                        )}
+                        ) : (
+                          <div className="h-[122px] shrink-0 flex gap-2 overflow-x-auto snap-x fv-palette-scroll-hide">
+                            {orderedSpeakerParticipants.slice(1).map((p) => (
+                              <div key={p.id} className="w-[44%] min-w-[138px] h-full shrink-0 snap-start">
+                                {renderTile(p, true)}
+                              </div>
+                            ))}
+                          </div>
+                        )
+                      )}
+                    </div>
+                  ) : isTabletLandscape && layoutMode === 'speaker' && orderedSpeakerParticipants.length > 1 ? (
+                    <div
+                      ref={cameraGridHostRef}
+                      className="flex-1 min-h-0 min-w-0 grid gap-2.5 overflow-hidden"
+                      style={{
+                        gridTemplateColumns: stageFullscreen ? '1fr' : 'minmax(0, 1fr) 232px',
+                        gridTemplateRows: '1fr',
+                      }}
+                    >
+                      <div className="min-h-0 min-w-0 h-full">
+                        {renderTile(orderedSpeakerParticipants[0], false, true)}
                       </div>
-                    )}
-
-                    {aiArtifacts.map((art) => (
-                      <div
-                        key={art.id}
-                        className="p-3 rounded-[14px] fv-glass-blue space-y-2"
-                      >
-                        <div className="px-2 py-1 rounded-[6px] bg-amber-500/15 text-amber-800 dark:text-amber-200 text-[11px]">
-                          {t.aiMachineNotice}
+                      {!stageFullscreen && (
+                        <div className="min-h-0 min-w-0 flex flex-col gap-2.5 overflow-y-auto fv-palette-scroll-hide">
+                          {orderedSpeakerParticipants.slice(1).map((p) => (
+                            <div key={p.id} className="h-36 shrink-0">
+                              {renderTile(p, true)}
+                            </div>
+                          ))}
                         </div>
-                        {art.artifactType === 'transcript' && (
-                          <div className="space-y-1">
-                            <div className="font-bold">{isFa ? 'متن گفتار' : 'Transcript'}</div>
-                            <p className="leading-relaxed whitespace-pre-wrap">
-                              {String(art.contentJson['fullText'] || '')}
-                            </p>
+                      )}
+                    </div>
+                  ) : (
+                    <div
+                      ref={cameraGridHostRef}
+                      className="flex-1 min-h-0 min-w-0 overflow-hidden grid gap-2"
+                      style={
+                        layoutMode === 'speaker' && orderedSpeakerParticipants.length > 1 && !stageFullscreen
+                          ? {
+                              gridTemplateColumns: '1fr',
+                              gridTemplateRows: 'minmax(0, 3fr) minmax(0, 1fr)',
+                            }
+                          : stageFullscreen && layoutMode === 'speaker' && orderedSpeakerParticipants.length > 0
+                            ? {
+                                gridTemplateColumns: '1fr',
+                                gridTemplateRows: '1fr',
+                              }
+                            : {
+                                gridTemplateColumns: `repeat(${gridCounts.cols}, minmax(0, 1fr))`,
+                                gridTemplateRows: `repeat(${gridCounts.rows}, minmax(0, 1fr))`,
+                              }
+                      }
+                    >
+                      {stageFullscreen && layoutMode === 'speaker' && orderedSpeakerParticipants.length > 0 ? (
+                        renderTile(orderedSpeakerParticipants[0], false, true)
+                      ) : layoutMode === 'speaker' && orderedSpeakerParticipants.length > 1 ? (
+                        <>
+                          {renderTile(orderedSpeakerParticipants[0], false, true)}
+                          <div
+                            className="min-h-0 min-w-0 grid gap-2 overflow-hidden"
+                            style={{
+                              gridTemplateColumns: `repeat(${speakerStripCols}, minmax(0, 1fr))`,
+                              gridTemplateRows: `repeat(${speakerStripRows}, minmax(0, 1fr))`,
+                            }}
+                          >
+                            {orderedSpeakerParticipants.slice(1).map((p) => renderTile(p, true))}
                           </div>
-                        )}
-                        {art.artifactType === 'summary' && (
-                          <div className="space-y-2">
-                            <div className="font-bold">{isFa ? 'خلاصه جلسه' : 'Summary'}</div>
-                            <p className="leading-relaxed">{String(art.contentJson['overview'] || '')}</p>
-                            {Array.isArray(art.contentJson['keyTopics']) && art.contentJson['keyTopics'].length > 0 && (
-                              <div>
-                                <strong>{isFa ? 'موضوعات:' : 'Key Topics:'}</strong>{' '}
-                                {(art.contentJson['keyTopics'] as string[]).join(' · ')}
-                              </div>
-                            )}
-                            {Array.isArray(art.contentJson['actionItems']) && art.contentJson['actionItems'].length > 0 && (
-                              <div>
-                                <strong>{isFa ? 'کارهای بعدی:' : 'Action Items:'}</strong>
-                                <ul className="list-disc ps-4 mt-1">
-                                  {(art.contentJson['actionItems'] as string[]).map((a, i) => (
-                                    <li key={i}>{a}</li>
-                                  ))}
-                                </ul>
-                              </div>
-                            )}
-                            {Boolean(art.contentJson['draftReport']) && (
-                              <div className="p-2 rounded-[8px] fv-glass whitespace-pre-wrap">
-                                {String(art.contentJson['draftReport'])}
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </motion.aside>
-          )}
-        </AnimatePresence>
-      </div>
+                        </>
+                      ) : (
+                        stageCapParticipants.map((p) => renderTile(p, compactTile))
+                      )}
+                    </div>
+                  )}
 
-      {/* Bottom Control Dock - overflow-visible prevents reaction picker clipping */}
-      <footer className="relative z-40 min-h-16 py-1.5 pb-safe shrink-0 px-2 sm:px-6 border-t border-[var(--fv-border)] fv-glass flex items-center justify-between gap-1.5 sm:gap-2 overflow-visible">
-        <div className="flex items-center flex-wrap gap-1 sm:gap-2">
-          <motion.button
-            whileTap={{ scale: 0.94 }}
-            type="button"
-            onClick={() => void toggleMic()}
-            aria-label={micEnabled ? 'Mute microphone' : 'Unmute microphone'}
-            className={`h-10 sm:h-11 px-2.5 sm:px-4 rounded-[12px] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-              micEnabled ? 'fv-glass-blue text-[var(--fv-ink)]' : 'bg-rose-600 text-white'
-            }`}
-          >
-            {micEnabled ? <Mic className="w-4 h-4" /> : <MicOff className="w-4 h-4" />}
-            <span className="hidden md:inline">{micEnabled ? (isFa ? 'صدا باز' : 'Mic On') : isFa ? 'بی‌صدا' : 'Muted'}</span>
-          </motion.button>
-
-          <motion.button
-            whileTap={{ scale: 0.94 }}
-            type="button"
-            onClick={() => void toggleCam()}
-            aria-label={camEnabled ? 'Turn off camera' : 'Turn on camera'}
-            className={`h-10 sm:h-11 px-2.5 sm:px-4 rounded-[12px] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-              camEnabled && !audioOnly ? 'fv-glass-blue text-[var(--fv-ink)]' : 'bg-rose-600 text-white'
-            }`}
-          >
-            {camEnabled && !audioOnly ? <Video className="w-4 h-4" /> : <VideoOff className="w-4 h-4" />}
-            <span className="hidden md:inline">{camEnabled && !audioOnly ? (isFa ? 'دوربین' : 'Cam On') : isFa ? 'بسته' : 'Cam Off'}</span>
-          </motion.button>
-
-          {session?.enabledTools?.['screenShare'] !== false && (
-            <motion.button
-              whileTap={{ scale: 0.94 }}
-              type="button"
-              onClick={() => void toggleScreenShare()}
-              className={`h-10 sm:h-11 px-2.5 sm:px-3 rounded-[12px] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
-                screenSharing ? 'vd-btn-primary' : 'fv-glass-blue'
-              }`}
-            >
-              <MonitorUp className="w-4 h-4" />
-              <span className="hidden lg:inline">
-                {screenSharing ? (isFa ? 'توقف اشتراک' : 'Stop Share') : isFa ? 'اشتراک صفحه' : 'Share Screen'}
-              </span>
-            </motion.button>
-          )}
-
-          <motion.button
-            whileTap={{ scale: 0.94 }}
-            type="button"
-            onClick={toggleAudioOnly}
-            title={isFa ? 'فقط صدا' : 'Audio-Only'}
-            className={`h-10 sm:h-11 px-2.5 sm:px-3 rounded-[12px] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${
-              audioOnly ? 'bg-amber-500 text-white' : 'fv-glass-blue'
-            }`}
-          >
-            <SlidersHorizontal className="w-4 h-4" />
-            <span className="hidden xl:inline">{isFa ? 'فقط صدا' : 'Audio-Only'}</span>
-          </motion.button>
-
-          <motion.button
-            whileTap={{ scale: 0.94 }}
-            type="button"
-            onClick={() => emitWs('hand:toggle', { raised: !me?.handRaised })}
-            className={`h-10 sm:h-11 px-2.5 sm:px-3 rounded-[12px] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer ${
-              me?.handRaised ? 'bg-amber-500 text-white' : 'fv-glass-blue'
-            }`}
-          >
-            <Hand className="w-4 h-4" />
-            <span className="hidden lg:inline">{isFa ? 'بالا بردن دست' : 'Raise Hand'}</span>
-          </motion.button>
-
-          {session?.enabledTools?.['reactions'] !== false && (
-            <div className="relative">
-              <motion.button
-                whileTap={{ scale: 0.94 }}
-                type="button"
-                aria-label={isFa ? 'واکنش‌ها و استیکر' : 'Reactions'}
-                onClick={() => setShowReactionsMenu((prev) => !prev)}
-                className={`h-10 sm:h-11 px-2.5 sm:px-3 rounded-[12px] text-xs inline-flex items-center gap-1 cursor-pointer ${
-                  showReactionsMenu ? 'vd-btn-primary' : 'fv-glass-blue'
-                }`}
-              >
-                <Smile className="w-4 h-4" />
-              </motion.button>
-              <AnimatePresence>
-                {showReactionsMenu && (
-                  <motion.div
-                    initial={{ opacity: 0, y: 10, scale: 0.92 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: 10, scale: 0.92 }}
-                    className="absolute bottom-14 start-0 z-[90] fv-glass rounded-[16px] p-2 flex items-center gap-1 shadow-2xl border border-[#F6DBC0]/40"
-                  >
-                    {['👏', '👍', '❤️', '🔥', '🎉', '❓'].map((emoji) => (
+                  {/* Mobile quick chevron toggle between Spotlight & Grid matching showcase */}
+                  {isMobileViewport && !stageFullscreen && orderedSpeakerParticipants.length > 1 && (
+                    <div className="flex justify-center shrink-0 pt-0.5">
                       <button
-                        key={emoji}
                         type="button"
-                        onClick={() => {
-                          emitWs('reaction:send', { emoji });
-                          setShowReactionsMenu(false);
-                        }}
-                        className="h-9 w-9 rounded-[9px] hover:bg-[var(--fv-glass-secondary)] text-lg inline-flex items-center justify-center cursor-pointer transition-transform hover:scale-110"
+                        onClick={() => setLayoutMode(layoutMode === 'grid' ? 'speaker' : 'grid')}
+                        aria-label={layoutMode === 'grid' ? (isFa ? 'نمای سخنران' : 'Switch to speaker view') : isFa ? 'نمای شبکه‌ای' : 'Expand grid view'}
+                        className="h-7 px-5 rounded-full bg-[var(--meeting-surface-elevated)]/90 border border-[var(--meeting-border)] text-[var(--meeting-muted)] hover:text-white inline-flex items-center justify-center cursor-pointer"
                       >
-                        {emoji}
+                        {layoutMode === 'grid' ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
                       </button>
-                    ))}
-                  </motion.div>
-                )}
-              </AnimatePresence>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </section>
+
+          {/* Mobile Participant Horizontal Snap Strip below Whiteboard / PDF */}
+          {showParticipantStripOnStage && isMobileViewport && (
+            <div className="md:hidden flex flex-row border-t w-full items-stretch shrink-0 border-[var(--meeting-border)] bg-[var(--meeting-surface)]/85 px-2 py-1.5 gap-2 overflow-x-auto snap-x fv-palette-scroll-hide h-[106px]">
+              {stageCapParticipants.slice(0, 6).map((p) => (
+                <div key={p.id} className="w-36 h-full shrink-0 snap-start">
+                  {renderTile(p, true)}
+                </div>
+              ))}
             </div>
           )}
 
-          {isHostOrMod && (
-            <motion.button
-              whileTap={{ scale: 0.94 }}
-              type="button"
-              disabled={recordingBusy}
-              onClick={() => void handleToggleRecording()}
-              className={`h-10 sm:h-11 px-2.5 sm:px-3 rounded-[12px] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
-                activeRecording ? 'bg-rose-600 text-white' : 'fv-glass-blue'
-              }`}
-            >
-              <Radio className="w-4 h-4" />
-              <span className="hidden lg:inline">
-                {activeRecording ? (isFa ? 'توقف ضبط' : 'Stop REC') : isFa ? 'ضبط MP4' : 'Record MP4'}
-              </span>
-            </motion.button>
+          {/* Participant Strip Below Whiteboard / PDF Stage on Tablet/Desktop */}
+          {showParticipantStripOnStage && !isMobileViewport && personalLayout.stripPlacement === 'bottom' && (
+            <>
+              {customizeLayoutMode && (
+                <div
+                  role="separator"
+                  aria-label={isFa ? 'تغییر اندازه نوار شرکت‌کنندگان' : 'Resize participant strip'}
+                  onPointerDown={handleStartResizeStrip}
+                  className="hidden md:block vorn-resize-handle-row shrink-0"
+                />
+              )}
+              <div
+                className="hidden md:flex flex-row border-t w-full items-stretch shrink-0 border-[var(--meeting-border)] bg-[var(--meeting-surface)]/80 p-2 gap-2 overflow-auto fv-palette-scroll"
+                style={{ height: `${Math.max(128, Math.min(220, personalLayout.stripSizePx))}px` }}
+              >
+                {stageCapParticipants.slice(0, 6).map((p) => (
+                  <div key={p.id} className="w-44 h-full shrink-0">
+                    {renderTile(p, true)}
+                  </div>
+                ))}
+              </div>
+            </>
           )}
         </div>
 
-        {/* Panel Toggles */}
-        <div className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto max-w-[46vw] sm:max-w-none py-0.5">
-          {[
-            { id: 'participants', icon: Users, label: isFa ? 'افراد' : 'People', show: true },
-            { id: 'chat', icon: MessageSquare, label: isFa ? 'گفتگو' : 'Chat', show: session?.enabledTools?.['chat'] !== false },
-            { id: 'qa', icon: HelpCircle, label: isFa ? 'سوال‌ها' : 'Q&A', show: session?.enabledTools?.['qa'] !== false },
-            { id: 'polls', icon: BarChart2, label: isFa ? 'نظرسنجی' : 'Polls', show: session?.enabledTools?.['polls'] !== false },
-            { id: 'files', icon: FileText, label: isFa ? 'فایل‌ها' : 'Files', show: session?.enabledTools?.['files'] !== false },
-            { id: 'breakouts', icon: Monitor, label: isFa ? 'گروه‌ها' : 'Breakouts', show: session?.enabledTools?.['breakouts'] !== false },
-            { id: 'ai', icon: Sparkles, label: isFa ? 'هوش مصنوعی' : 'AI', show: session?.enabledTools?.['ai'] !== false },
-          ]
-            .filter((item) => item.show)
-            .map((item) => {
-              const Icon = item.icon;
-              const active = sidePanel === item.id;
-              return (
-                <motion.button
-                  whileTap={{ scale: 0.94 }}
-                  key={item.id}
-                  type="button"
-                  onClick={() => setSidePanel(active ? null : (item.id as SidePanel))}
-                  className={`h-9 sm:h-10 px-2 sm:px-2.5 rounded-[10px] text-xs font-medium inline-flex items-center gap-1.5 shrink-0 cursor-pointer ${
-                    active ? 'vd-btn-primary' : 'fv-glass-blue'
-                  }`}
-                >
-                  <Icon className="w-4 h-4" />
-                  <span className="hidden xl:inline">{item.label}</span>
-                </motion.button>
-              );
-            })}
-        </div>
-      </footer>
-
-      {/* Viewport-Top Floating Reaction Stickers (Always renders ABOVE hardware-composited camera tiles) */}
-      <div
-        className="fixed bottom-20 end-3 sm:end-6 z-[95] flex flex-col gap-1.5 pointer-events-none"
-        style={{ transform: 'translateZ(0)' }}
-      >
-        <AnimatePresence>
-          {reactions.map((r) => (
-            <motion.div
-              key={r.id}
-              initial={{ opacity: 0, y: 20, scale: 0.85 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -18, scale: 0.9 }}
-              className="px-3.5 py-2 rounded-[14px] fv-glass border border-[#F6DBC0]/45 shadow-2xl text-xs font-semibold flex items-center gap-2"
+        {/* Participant Strip Beside Stage (Independently Orderable in Local Workspace — Tablet Landscape & Desktop) */}
+        {stripBesideStage && (
+          <>
+            {customizeLayoutMode && (
+              <div
+                role="separator"
+                style={{ order: zoneOrderMap.strip * 10 + (zoneOrderMap.strip < zoneOrderMap.stage ? 1 : -1) }}
+                aria-label={isFa ? 'تغییر اندازه نوار شرکت‌کنندگان' : 'Resize participant strip'}
+                onPointerDown={handleStartResizeStrip}
+                className="hidden md:block vorn-resize-handle shrink-0"
+              />
+            )}
+            <div
+              style={{
+                order: zoneOrderMap.strip * 10,
+                width: `${clampedWorkspace.stripSideWidth}px`,
+              }}
+              className="hidden md:flex flex-col shrink-0 border-x border-[var(--meeting-border)] bg-[var(--meeting-surface)]/80 p-2 gap-2 overflow-auto fv-palette-scroll h-full"
             >
-              <span className="text-lg leading-none">{r.emoji}</span>
-              <span>{r.senderName}</span>
-            </motion.div>
-          ))}
-        </AnimatePresence>
+              {stageCapParticipants.slice(0, 6).map((p) => (
+                <div key={p.id} className="h-36 w-full shrink-0">
+                  {renderTile(p, true)}
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+
+        {/* Desktop/Tablet Resize Divider for Side Panel when Customize Layout Mode is active */}
+        {sidePanel && customizeLayoutMode && (
+          <div
+            role="separator"
+            style={{ order: zoneOrderMap.panel * 10 + (zoneOrderMap.panel < zoneOrderMap.stage ? 1 : -1) }}
+            aria-label={isFa ? 'تغییر اندازه پنل کناری' : 'Resize side panel'}
+            onPointerDown={handleStartResizeSidePanel}
+            className="hidden md:block vorn-resize-handle shrink-0"
+          />
+        )}
+
+        {/* Contextual Side Panel (Responsive bottom-sheet on mobile, resizable on desktop) */}
+        {sidePanel && (
+          <RoomSidePanel
+            sidePanel={sidePanel}
+            onClose={() => setSidePanel(null)}
+            locale={locale}
+            isHostOrMod={isHostOrMod}
+            me={me}
+            session={session}
+            sessionId={sessionId}
+            joinedParticipants={joinedParticipants}
+            waitingParticipants={waitingParticipants}
+            raisedHands={raisedHands}
+            onModerate={handleModerate}
+            chatMsgs={chatMsgs}
+            decryptedChatMap={decryptedChatMap}
+            isEncryptedPayload={isEncryptedPayload}
+            chatRecipientKey={chatRecipientKey}
+            setChatRecipientKey={setChatRecipientKey}
+            chatInput={chatInput}
+            setChatInput={setChatInput}
+            onSendChat={handleSendChat}
+            onDeleteChat={(messageId) => emitWs('chat:delete', { messageId })}
+            chatEndRef={chatEndRef}
+            qaInput={qaInput}
+            setQaInput={setQaInput}
+            qaAnonymous={qaAnonymous}
+            setQaAnonymous={setQaAnonymous}
+            qaList={qaList}
+            qaAnswerDrafts={qaAnswerDrafts}
+            setQaAnswerDrafts={setQaAnswerDrafts}
+            onSubmitQa={handleSubmitQa}
+            onUpdateQa={handleUpdateQa}
+            pollQuestion={pollQuestion}
+            setPollQuestion={setPollQuestion}
+            pollOptionsText={pollOptionsText}
+            setPollOptionsText={setPollOptionsText}
+            pollAllowMulti={pollAllowMulti}
+            setPollAllowMulti={setPollAllowMulti}
+            pollIsQuiz={pollIsQuiz}
+            setPollIsQuiz={setPollIsQuiz}
+            pollCorrectIdx={pollCorrectIdx}
+            setPollCorrectIdx={setPollCorrectIdx}
+            pollTimer={pollTimer}
+            setPollTimer={setPollTimer}
+            pollFormError={pollFormError}
+            pollsList={pollsList}
+            onCreatePoll={handleCreatePoll}
+            onVotePoll={handleVotePoll}
+            onClosePoll={async (pollId) => {
+              await roomFetch(`/api/rooms/${sessionId}/polls/${pollId}/close`, { method: 'POST' });
+              void loadRoomState();
+            }}
+            assets={assets}
+            uploadVisibility={uploadVisibility}
+            setUploadVisibility={setUploadVisibility}
+            uploadAllowDownload={uploadAllowDownload}
+            setUploadAllowDownload={setUploadAllowDownload}
+            uploadingFiles={uploadingFiles}
+            uploadProgress={uploadProgress}
+            isDraggingFiles={isDraggingFiles}
+            setIsDraggingFiles={setIsDraggingFiles}
+            fileError={fileError}
+            onUploadFiles={handleUploadFiles}
+            onUploadFileInput={handleUploadFile}
+            onOpenAsset={handleOpenAsset}
+            onDownloadAsset={async (a) => {
+              const r = await roomFetch(`/api/rooms/${sessionId}/files/${a.id}/signed-url`);
+              const d = await r.json();
+              if (d.url) {
+                const link = document.createElement('a');
+                link.href = d.url;
+                link.download = a.filename;
+                link.click();
+              }
+            }}
+            breakouts={breakouts}
+            breakoutNamesText={breakoutNamesText}
+            setBreakoutNamesText={setBreakoutNamesText}
+            breakoutAutoAssign={breakoutAutoAssign}
+            setBreakoutAutoAssign={setBreakoutAutoAssign}
+            broadcastText={broadcastText}
+            setBroadcastText={setBroadcastText}
+            onCreateBreakouts={handleCreateBreakouts}
+            onVisitBreakout={async (breakoutId) => {
+              await roomFetch(`/api/rooms/${sessionId}/breakouts/assign`, {
+                method: 'POST',
+                body: JSON.stringify({ participantId: me?.id, breakoutRoomId: breakoutId }),
+              });
+              void loadRoomState();
+            }}
+            onBroadcastBreakouts={async () => {
+              if (!broadcastText.trim()) return;
+              const r = await roomFetch(`/api/rooms/${sessionId}/breakouts/broadcast`, {
+                method: 'POST',
+                body: JSON.stringify({ message: broadcastText.trim() }),
+              });
+              if (!r.ok) {
+                showNotice(isFa ? 'پیام ارسال نشد.' : 'Broadcast failed.');
+                return;
+              }
+              setBroadcastText('');
+            }}
+            onCloseBreakouts={async () => {
+              const r = await roomFetch(`/api/rooms/${sessionId}/breakouts/close`, { method: 'POST' });
+              if (r.ok) void loadRoomState();
+              else showNotice(isFa ? 'گروه‌ها بسته نشدند.' : 'Unable to close breakouts.');
+            }}
+            aiArtifacts={aiArtifacts}
+            aiClipRecording={aiClipRecording}
+            aiNotesOverride={aiNotesOverride}
+            setAiNotesOverride={setAiNotesOverride}
+            aiBusy={aiBusy}
+            aiError={aiError}
+            onToggleAiConsent={async (enabled) => {
+              const r = await roomFetch(`/api/rooms/${sessionId}/ai/consent`, {
+                method: 'POST',
+                body: JSON.stringify({ enabled }),
+              });
+              if (r.ok) void loadRoomState();
+              else showNotice(isFa ? 'وضعیت هوش مصنوعی تغییر نکرد.' : 'Unable to update AI consent.');
+            }}
+            onToggleAiAudioClip={handleToggleAiAudioClip}
+            onUploadAudioForTranscribe={handleUploadAudioForTranscribe}
+            onRunAiAnalysis={handleRunAiAnalysis}
+            style={{
+              order: zoneOrderMap.panel * 10,
+              ...(workspaceWidthPx >= 768 ? { width: `${clampedWorkspace.panelWidth}px` } : {}),
+            }}
+          />
+        )}
       </div>
 
-      <AnimatePresence>
-        {recordingMsg && (
-          <motion.div
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 12 }}
-            className="fixed bottom-20 start-4 z-[90] fv-glass rounded-[14px] px-4 py-2.5 text-xs flex items-center gap-2"
-          >
-            <CheckCircle2 className="w-4 h-4 text-[#935073] dark:text-[#F6DBC0]" />
-            <span>{recordingMsg}</span>
-            <button type="button" onClick={() => setRecordingMsg('')} className="cursor-pointer">
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {/* Calm Minimal Bottom Control Dock */}
+      <RoomControlBar
+        locale={locale}
+        session={session}
+        isHostOrMod={isHostOrMod}
+        micEnabled={micEnabled}
+        camEnabled={camEnabled}
+        audioOnly={audioOnly}
+        screenSharing={screenSharing}
+        handRaised={Boolean(me?.handRaised)}
+        activeRecording={Boolean(activeRecording)}
+        recordingBusy={recordingBusy}
+        sidePanel={sidePanel}
+        stageTab={stageTab}
+        joinedCount={joinedParticipants.length}
+        hasActivePresentation={Boolean(activeFilePreview || activePresentationAsset)}
+        panelOrder={personalLayout.mobilePanelOrder}
+        customizeLayoutOpen={customizeLayoutMode}
+        onToggleMic={() => void toggleMic()}
+        onToggleCam={() => void toggleCam()}
+        onToggleScreenShare={() => void toggleScreenShare()}
+        onToggleAudioOnly={() => void toggleAudioOnly()}
+        onToggleHand={() => emitWs('hand:toggle', { raised: !me?.handRaised })}
+        onSendReaction={(emoji) => emitWs('reaction:send', { emoji })}
+        onToggleRecording={() => void handleToggleRecording()}
+        onSelectSidePanel={setSidePanel}
+        onSelectStageTab={setStageTab}
+        onOpenLayoutSettings={() => setLayoutEditorOpen(true)}
+        onOpenDeviceSettings={() => setShowDeviceSettings(true)}
+        onLeaveRoom={() => void handleLeaveRoom()}
+      />
 
-      {/* Session Security & AES-256-GCM E2EE Shield Modal */}
-      <AnimatePresence>
-        {securityModalOpen && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-md flex items-center justify-center p-4"
+      {/* Floating Reactions */}
+      <div className="fixed bottom-20 end-3 sm:end-6 z-[95] flex flex-col gap-1.5 pointer-events-none">
+        {reactions.map((r) => (
+          <div
+            key={r.id}
+            className="vr-card-elevated vr-animate-modal px-3 py-2 text-xs font-semibold flex items-center gap-2"
           >
-            <motion.div
-              initial={{ opacity: 0, scale: 0.94, y: 10 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.94, y: 10 }}
-              className="fv-glass w-full max-w-md rounded-[26px] p-6 pb-safe space-y-4 max-h-[90dvh] overflow-y-auto fv-palette-scroll"
+            <span className="text-lg leading-none">{r.emoji}</span>
+            <span>{r.senderName}</span>
+          </div>
+        ))}
+      </div>
+
+      {/* Recording Status Toast */}
+      {recordingMsg && (
+        <div className="vr-card-elevated vr-animate-modal fixed bottom-20 start-4 z-[90] px-4 py-2.5 text-xs flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 text-[var(--vr-accent)] shrink-0" />
+          <span>{recordingMsg}</span>
+          <button type="button" onClick={() => setRecordingMsg('')} className="cursor-pointer text-[var(--vr-muted)] hover:text-[var(--vr-ink)]">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Session Security & AES-256-GCM E2EE Modal */}
+      <Modal
+        open={securityModalOpen}
+        onClose={() => setSecurityModalOpen(false)}
+        title={isFa ? 'امنیت و رمزنگاری جلسه' : 'Session Security & E2EE'}
+        size="sm"
+      >
+        <div className="space-y-4">
+          <div className="p-3.5 rounded-[var(--vr-radius-md)] vr-card-subtle space-y-2 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[var(--vr-muted)]">{isFa ? 'رمزنگاری ارتباط همتا:' : 'Media Transport:'}</span>
+              <span className="font-mono-tabular font-semibold text-[var(--vr-success)]">DTLS-SRTP + TLS</span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[var(--vr-muted)]">{isFa ? 'فریم‌های رمزنگاری E2EE:' : 'Encoded Frame E2EE:'}</span>
+              <span className="font-mono-tabular font-semibold">
+                {e2eeKey
+                  ? supportsEncodedMediaTransforms()
+                    ? 'AES-256-GCM Active'
+                    : 'Chat AES-256-GCM + DTLS'
+                  : isFa
+                    ? 'استاندارد'
+                    : 'Standard'}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[var(--vr-border)]">
+              <span className="text-[var(--vr-muted)]">{isFa ? 'کد تأیید امنیت (SAS):' : 'Verification Code (SAS):'}</span>
+              <span dir="ltr" className="font-mono-tabular font-bold tracking-widest text-[var(--vr-primary)] dark:text-[var(--vr-peach)]">
+                {e2eeSasCode || transportSasCode}
+              </span>
+            </div>
+          </div>
+
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!e2eePassphrase.trim()) return;
+              setE2eeBusy(true);
+              try {
+                const derived = await deriveRoomSecurityKey(sessionId, e2eePassphrase);
+                setE2eeKey(derived.aesKey);
+                setE2eeSasCode(derived.sasCode);
+                showNotice(
+                  isFa
+                    ? 'قفل رمزنگاری E2EE برای چت و جلسه فعال شد.'
+                    : 'Session AES-256-GCM E2EE lock enabled.',
+                );
+                setSecurityModalOpen(false);
+              } finally {
+                setE2eeBusy(false);
+              }
+            }}
+            className="space-y-3"
+          >
+            <FormField
+              label={
+                <span className="inline-flex items-center gap-1.5">
+                  <KeyRound className="w-3.5 h-3.5 text-[var(--vr-accent)]" />
+                  <span>{isFa ? 'کلید خصوصی رمزنگاری سرتاسری (اختیاری)' : 'Shared Room E2EE Passphrase (Optional)'}</span>
+                </span>
+              }
+              hint={
+                isFa
+                  ? 'پیام‌های گفتگو با الگوریتم AES-256-GCM درون مرورگر رمزنگاری می‌شوند و فقط دارندگان این کلید متن را می‌بینند.'
+                  : 'Chat payloads are encrypted client-side with PBKDF2-SHA256 + AES-256-GCM. Share the same passphrase out-of-band.'
+              }
             >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <ShieldCheck className="w-5 h-5 text-emerald-500" />
-                  <h2 className="text-base font-bold">
-                    {isFa ? 'امنیت و رمزنگاری جلسه' : 'Session Security & E2EE'}
-                  </h2>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setSecurityModalOpen(false)}
-                  className="h-8 w-8 rounded-[8px] fv-glass-blue inline-flex items-center justify-center cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
+              <PasswordInput
+                inputSize="sm"
+                value={e2eePassphrase}
+                onChange={(e) => setE2eePassphrase(e.target.value)}
+                placeholder={isFa ? 'عبارت رمز مشترک…' : 'Shared secret passphrase…'}
+              />
+            </FormField>
 
-              <div className="p-3.5 rounded-[14px] fv-glass-blue space-y-2 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="text-[var(--fv-muted)]">{isFa ? 'رمزنگاری ارتباط همتا:' : 'Media Transport:'}</span>
-                  <span className="font-mono-tabular font-semibold text-emerald-600 dark:text-emerald-400">
-                    DTLS-SRTP + TLS
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-[var(--fv-muted)]">{isFa ? 'فریم‌های رمزنگاری E2EE:' : 'Encoded Frame E2EE:'}</span>
-                  <span className="font-mono-tabular font-semibold">
-                    {e2eeKey
-                      ? supportsEncodedMediaTransforms()
-                        ? 'AES-256-GCM Active'
-                        : 'Chat AES-256-GCM + DTLS'
-                      : isFa
-                        ? 'استاندارد'
-                        : 'Standard'}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between pt-1 border-t border-[var(--fv-border)]">
-                  <span className="text-[var(--fv-muted)]">{isFa ? 'کد تایید امنیت (SAS):' : 'Verification Code (SAS):'}</span>
-                  <span dir="ltr" className="font-mono-tabular font-bold tracking-widest text-[#935073] dark:text-[#F6DBC0]">
-                    {e2eeSasCode || transportSasCode}
-                  </span>
-                </div>
-              </div>
-
-              <form
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  if (!e2eePassphrase.trim()) return;
-                  setE2eeBusy(true);
-                  try {
-                    const derived = await deriveRoomSecurityKey(sessionId, e2eePassphrase);
-                    setE2eeKey(derived.aesKey);
-                    setE2eeSasCode(derived.sasCode);
-                    showNotice(
-                      isFa
-                        ? 'قفل رمزنگاری E2EE برای چت و جلسه روشن شد.'
-                        : 'Session AES-256-GCM E2EE lock enabled.',
-                    );
+            <div className="flex items-center justify-end gap-2 pt-2">
+              {e2eeKey && (
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  onClick={() => {
+                    setE2eeKey(null);
+                    setE2eeSasCode(null);
+                    setE2eePassphrase('');
                     setSecurityModalOpen(false);
-                  } finally {
-                    setE2eeBusy(false);
-                  }
-                }}
-                className="space-y-3"
-              >
-                <label className="block space-y-1.5 text-xs">
-                  <span className="font-semibold flex items-center gap-1.5">
-                    <KeyRound className="w-3.5 h-3.5 text-[#935073] dark:text-[#F6DBC0]" />
-                    <span>{isFa ? 'کلید خصوصی رمزنگاری سرتاسری (اختیاری)' : 'Shared Room E2EE Passphrase (Optional)'}</span>
-                  </span>
-                  <input
-                    type="password"
-                    value={e2eePassphrase}
-                    onChange={(e) => setE2eePassphrase(e.target.value)}
-                    placeholder={isFa ? 'مثلاً یه عبارت که بین همه‌تون مشترکه…' : 'Shared secret passphrase...'}
-                    className="w-full h-10 px-3 rounded-[10px] vd-surface-input text-xs"
-                  />
-                </label>
-                <p className="text-[11px] text-[var(--fv-muted)] leading-relaxed">
-                  {isFa
-                    ? 'پیام‌های گفتگو با کلید مشتق‌شده PBKDF2-SHA256 و الگوریتم AES-256-GCM درون مرورگر رمزنگاری می‌شوند و فقط دارندگان این کلید متن را می‌بینند.'
-                    : 'Chat payloads are encrypted client-side with PBKDF2-SHA256 + AES-256-GCM. Share the same passphrase out-of-band and compare the SAS code above.'}
-                </p>
-                <div className="flex items-center justify-end gap-2">
-                  {e2eeKey && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setE2eeKey(null);
-                        setE2eeSasCode(null);
-                        setE2eePassphrase('');
-                        setSecurityModalOpen(false);
-                      }}
-                      className="h-9 px-3 rounded-[9px] text-rose-500 border border-rose-400/40 text-xs cursor-pointer"
-                    >
-                      {isFa ? 'حذف کلید' : 'Clear Key'}
-                    </button>
-                  )}
-                  <button
-                    type="submit"
-                    disabled={e2eeBusy || !e2eePassphrase.trim()}
-                    className="h-9 px-4 rounded-[9px] vd-btn-primary text-xs font-semibold cursor-pointer disabled:opacity-50"
-                  >
-                    {isFa ? 'فعال‌سازی کلید E2EE' : 'Activate E2EE Lock'}
-                  </button>
-                </div>
-              </form>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+                  }}
+                >
+                  {isFa ? 'حذف کلید' : 'Clear Key'}
+                </Button>
+              )}
+              <Button type="submit" variant="primary" size="sm" loading={e2eeBusy} disabled={!e2eePassphrase.trim()}>
+                {isFa ? 'فعال‌سازی کلید E2EE' : 'Activate E2EE Lock'}
+              </Button>
+            </div>
+          </form>
+        </div>
+      </Modal>
 
-      {/* Confirm End Session Modal */}
-      <AnimatePresence>
-        {confirmEndModal && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 bg-black/50 backdrop-blur-md flex items-center justify-center p-4"
-          >
-            <motion.div
-              initial={{ opacity: 0, scale: 0.94 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.94 }}
-              className="fv-glass max-w-md w-full rounded-[26px] p-6 space-y-4"
-            >
-              <h2 className="text-lg font-bold">
-                {isFa ? 'جلسه برای همه تموم بشه؟' : 'End session for all participants?'}
-              </h2>
-              <p className="text-xs text-[var(--fv-muted)] leading-relaxed">
-                {isFa
-                  ? 'اتاق برای همه بسته می‌شه و لیست حضور ذخیره می‌شه.'
-                  : 'This closes the room for everyone and finalizes attendance logs.'}
-              </p>
-              <div className="flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setConfirmEndModal(false)}
-                  className="h-10 px-4 rounded-[10px] fv-glass-blue text-xs font-medium cursor-pointer"
-                >
-                  {isFa ? 'انصراف' : 'Cancel'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleEndSessionForAll()}
-                  className="h-10 px-4 rounded-[10px] bg-rose-600 text-white text-xs font-semibold cursor-pointer"
-                >
-                  {t.endSession}
-                </button>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {/* Confirm End Session */}
+      <ConfirmDialog
+        open={confirmEndModal}
+        onClose={() => setConfirmEndModal(false)}
+        onConfirm={() => void handleEndSessionForAll()}
+        title={isFa ? 'جلسه برای همه پایان یابد؟' : 'End session for all participants?'}
+        description={
+          isFa
+            ? 'اتاق برای همه بسته می‌شود و گزارش حضور و غیاب نهایی ذخیره می‌گردد.'
+            : 'This closes the room for everyone and finalizes attendance logs.'
+        }
+        confirmLabel={t.endSession}
+        cancelLabel={isFa ? 'انصراف' : 'Cancel'}
+        destructive
+        busy={endingSession}
+      />
+
+      {/* Personal Workspace Layout Editor (Local-Only) */}
+      <PersonalLayoutEditor
+        open={layoutEditorOpen}
+        onClose={() => setLayoutEditorOpen(false)}
+        locale={locale}
+        config={personalLayout}
+        customizeMode={customizeLayoutMode}
+        onToggleCustomizeMode={() => setCustomizeLayoutMode((v) => !v)}
+        onSelectPreset={handleApplyLayoutPreset}
+        onUpdateConfig={(updater) => updatePersonalLayout(updater)}
+        onResetLayout={() => {
+          const reset = savePersonalLayoutConfig(layoutScopeKey, createPresetLayoutConfig('gallery_view'));
+          setPersonalLayout(reset);
+          setLayoutMode(LAYOUT_PRESETS[reset.preset].videoMode);
+          setCustomizeLayoutMode(false);
+        }}
+      />
+
+      {/* Lazy-loaded Connection Diagnostics & Export Modal (Authorized Super Admins only) */}
+      {canViewDiagnostics && showDiagnostics && (
+        <Suspense fallback={null}>
+          <LazyConnectionDiagnosticsPanel
+            open={showDiagnostics}
+            onClose={() => setShowDiagnostics(false)}
+            locale={locale}
+            isHostOrMod={isHostOrMod}
+            myKey={me?.participantKey ?? ''}
+            myBreakoutRoomId={me?.breakoutRoomId ?? null}
+            wsStatus={wsStatus}
+            audioOnly={audioOnly}
+            micEnabled={micEnabled}
+            camEnabled={camEnabled}
+            localAudioTrackState={
+              localStreamRef.current?.getAudioTracks()[0]?.readyState === 'live'
+                ? 'live'
+                : localStreamRef.current?.getAudioTracks()[0]
+                  ? 'ended'
+                  : 'none'
+            }
+            localAudioTrackEnabled={localStreamRef.current?.getAudioTracks()[0]?.enabled ?? null}
+            localVideoTrackState={
+              localStreamRef.current?.getVideoTracks()[0]?.readyState === 'live'
+                ? 'live'
+                : localStreamRef.current?.getVideoTracks()[0]
+                  ? 'ended'
+                  : 'none'
+            }
+            localVideoTrackEnabled={localStreamRef.current?.getVideoTracks()[0]?.enabled ?? null}
+            deviceWarning={deviceWarning}
+            audioPlaybackBlocked={audioPlaybackBlocked}
+            onResumeAudio={() => void resumeRemoteAudio()}
+            iceDiagnostics={iceDiagnostics}
+            signalingStatus={signalingStatus}
+            webrtcDiagnostics={webrtcDiagnostics}
+            remoteAudioTelemetry={remoteAudioTelemetry}
+            remoteVideoTelemetry={remoteVideoTelemetry}
+            participants={joinedParticipants}
+            audioInputs={audioInputs}
+            videoInputs={videoInputs}
+            audioOutputs={audioOutputs}
+            selectedMicId={selectedMicId}
+            onSelectMicId={(id) => void switchAudioDeviceInRoom(id)}
+            selectedCamId={selectedCamId}
+            onSelectCamId={(id) => void switchVideoDeviceInRoom(id)}
+            selectedSpeakerId={selectedSpeakerId}
+            onSelectSpeakerId={(id) => setSelectedSpeakerId(id)}
+            onRefreshDiagnostics={() => getRtcEngine().collectDiagnostics()}
+          />
+        </Suspense>
+      )}
+
+      {/* Non-Diagnostic In-Room Audio & Video Device Settings Modal */}
+      {!canViewDiagnostics && (
+        <Modal
+          open={showDeviceSettings}
+          onClose={() => setShowDeviceSettings(false)}
+          title={isFa ? 'تنظیمات صدا و تصویر' : 'Audio & Video Settings'}
+          size="sm"
+        >
+          <div className="space-y-3">
+            <div>
+              <label className="block text-xs text-[var(--meeting-muted)] mb-1">
+                {isFa ? 'میکروفون' : 'Microphone'}
+              </label>
+              <Select
+                aria-label="In-room Microphone"
+                selectSize="sm"
+                value={selectedMicId}
+                onChange={(e) => void switchAudioDeviceInRoom(e.target.value)}
+              >
+                <option value="">{isFa ? 'میکروفون پیش‌فرض' : 'Default Mic'}</option>
+                {audioInputs.map((d, i) => (
+                  <option key={d.deviceId || i} value={d.deviceId}>
+                    {d.label || `Mic ${i + 1}`}
+                  </option>
+                ))}
+              </Select>
+            </div>
+            <div>
+              <label className="block text-xs text-[var(--meeting-muted)] mb-1">
+                {isFa ? 'دوربین' : 'Camera'}
+              </label>
+              <Select
+                aria-label="In-room Camera"
+                selectSize="sm"
+                value={selectedCamId}
+                onChange={(e) => void switchVideoDeviceInRoom(e.target.value)}
+              >
+                <option value="">{isFa ? 'دوربین پیش‌فرض' : 'Default Camera'}</option>
+                {videoInputs.map((d, i) => (
+                  <option key={d.deviceId || i} value={d.deviceId}>
+                    {d.label || `Camera ${i + 1}`}
+                  </option>
+                ))}
+              </Select>
+            </div>
+            <div>
+              <label className="block text-xs text-[var(--meeting-muted)] mb-1">
+                {isFa ? 'بلندگو / خروجی صدا' : 'Speaker Output'}
+              </label>
+              <Select
+                aria-label="In-room Speaker"
+                selectSize="sm"
+                value={selectedSpeakerId}
+                onChange={(e) => setSelectedSpeakerId(e.target.value)}
+              >
+                <option value="">{isFa ? 'بلندگوی پیش‌فرض' : 'Default Speaker'}</option>
+                {audioOutputs.map((d, i) => (
+                  <option key={d.deviceId || i} value={d.deviceId}>
+                    {d.label || `Speaker ${i + 1}`}
+                  </option>
+                ))}
+              </Select>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* Audio Autoplay Resume Prompt */}
+      {audioPlaybackBlocked && (
+        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[120]">
+          <Button variant="primary" size="sm" onClick={() => void resumeRemoteAudio()}>
+            {isFa ? 'برای شنیدن صدای کلاس کلیک کنید' : 'Click to enable class audio'}
+          </Button>
+        </div>
+      )}
+
+      {Object.entries(remoteStreams).map(([key, stream]) => (
+        <RemoteAudio
+          key={key}
+          participantKey={key}
+          stream={stream}
+          speakerId={selectedSpeakerId}
+          diagnosticsActive={showDiagnostics && canViewDiagnostics}
+          onElement={registerRemoteAudioElement}
+          onPlaybackStateChange={updateRemoteAudioPlaybackState}
+          onAudioTelemetry={handleAudioTelemetryUpdate}
+        />
+      ))}
     </div>
   );
-};
-
-const RemoteVideo: React.FC<{ stream: MediaStream; speakerId?: string }> = ({ stream, speakerId }) => {
-  const ref = useRef<HTMLVideoElement | null>(null);
-  useEffect(() => {
-    const el = ref.current as (HTMLVideoElement & { setSinkId?: (id: string) => Promise<void> }) | null;
-    if (!el) return;
-    el.srcObject = stream;
-    if (speakerId && typeof el.setSinkId === 'function') {
-      void el.setSinkId(speakerId).catch(() => {});
-    }
-    return () => {
-      el.srcObject = null;
-    };
-  }, [stream, speakerId]);
-  return <video ref={ref} autoPlay playsInline className="w-full h-full object-contain bg-[#140819]" />;
 };

@@ -26,11 +26,46 @@ function getWebhookMasterSecret(): string {
   return process.env['WEBHOOK_SIGNING_SECRET']?.trim() || EPHEMERAL_WEBHOOK_SECRET;
 }
 
+function getWebhookEncryptionKey(): Buffer {
+  const configuredKey = process.env['WEBHOOK_SECRET_KEY']?.trim();
+  if (!configuredKey || configuredKey.length < 32) {
+    throw new Error('WEBHOOK_SECRET_KEY must be configured with at least 32 characters to store webhook secrets securely.');
+  }
+  return crypto.createHash('sha256').update(configuredKey, 'utf8').digest();
+}
+
+export function encryptWebhookSecret(secret: string): string {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', getWebhookEncryptionKey(), iv);
+  const encrypted = Buffer.concat([cipher.update(secret, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `enc:v1:${iv.toString('base64url')}:${tag.toString('base64url')}:${encrypted.toString('base64url')}`;
+}
+
+export function decryptWebhookSecret(stored: string): string {
+  // Backward compatibility: transparently read old plaintext values and upgrade
+  // them to encrypted storage on the next webhook delivery.
+  if (!stored.startsWith('enc:v1:')) return stored;
+  const [, , ivText, tagText, encryptedText] = stored.split(':');
+  if (!ivText || !tagText || !encryptedText) throw new Error('Invalid encrypted webhook secret format.');
+  const decipher = crypto.createDecipheriv(
+    'aes-256-gcm',
+    getWebhookEncryptionKey(),
+    Buffer.from(ivText, 'base64url'),
+  );
+  decipher.setAuthTag(Buffer.from(tagText, 'base64url'));
+  return Buffer.concat([
+    decipher.update(Buffer.from(encryptedText, 'base64url')),
+    decipher.final(),
+  ]).toString('utf8');
+}
+
 export interface RoomTokenPayload {
   sessionId: string;
   organizationId: string;
   participantId: string;
   participantKey: string;
+  roomSessionId?: string;
   displayName: string;
   role: 'host' | 'moderator' | 'participant' | 'guest';
   capabilities: string[];
@@ -69,11 +104,13 @@ export function signDownloadToken(
   resourceId: string,
   organizationId: string,
   ttlSeconds = 300,
+  allowDownloadOverride = false,
 ): string {
   const payload = {
     resourceType,
     resourceId,
     organizationId,
+    allowDownloadOverride,
     exp: Math.floor(Date.now() / 1000) + ttlSeconds,
   };
   const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
@@ -85,6 +122,7 @@ export function verifyDownloadToken(token: string): {
   resourceType: 'asset' | 'recording';
   resourceId: string;
   organizationId: string;
+  allowDownloadOverride?: boolean;
 } | null {
   try {
     const parts = token.split('.');
@@ -155,7 +193,10 @@ export function rateLimit(bucketName: string, maxRequests: number, windowMs: num
   };
 }
 
-export const STORAGE_ROOT = path.resolve(process.cwd(), 'storage');
+const storageDir = process.env['STORAGE_DIR']?.trim();
+export const STORAGE_ROOT = storageDir
+  ? path.resolve(storageDir)
+  : path.resolve(process.cwd(), 'storage');
 
 export function ensureStorageDir(subFolder: 'assets' | 'recordings' | 'logos'): string {
   const target = path.resolve(STORAGE_ROOT, subFolder);
@@ -394,10 +435,15 @@ export async function dispatchWebhookEvent(
         timestamp: new Date().toISOString(),
         data: payload,
       });
-      const signature = crypto
-        .createHmac('sha256', ep.secretHash || getWebhookMasterSecret())
-        .update(bodyStr)
-        .digest('hex');
+      let webhookSecret = ep.secretHash || getWebhookMasterSecret();
+      if (ep.secretHash && !ep.secretHash.startsWith('enc:v1:') && process.env['WEBHOOK_SECRET_KEY']) {
+        webhookSecret = ep.secretHash;
+        const encryptedSecret = encryptWebhookSecret(ep.secretHash);
+        await db.update(webhookEndpoints).set({ secretHash: encryptedSecret }).where(eq(webhookEndpoints.id, ep.id));
+      } else if (ep.secretHash?.startsWith('enc:v1:')) {
+        webhookSecret = decryptWebhookSecret(ep.secretHash);
+      }
+      const signature = crypto.createHmac('sha256', webhookSecret).update(bodyStr).digest('hex');
 
       let statusCode = 200;
       try {

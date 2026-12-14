@@ -5,7 +5,9 @@
     "buildCommand": "npm run build"
   },
   "deploy": {
-    "preDeployCommand": ["npx drizzle-kit push --force"],
+    "preDeployCommand": [
+      "npx drizzle-kit push --config=src/db/drizzle.config.ts"
+    ],
     "startCommand": "npm run start",
     "healthcheckPath": "/api/health",
     "healthcheckTimeout": 120,

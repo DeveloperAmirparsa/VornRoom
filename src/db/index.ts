@@ -9,34 +9,37 @@ declare global {
   var _postgresPool: Pool | undefined;
 }
 
-function resolveSslOption(connectionString?: string): boolean | { rejectUnauthorized: boolean } | undefined {
-  const explicit = process.env['DATABASE_SSL']?.toLowerCase();
-  if (explicit === 'true' || explicit === 'require') {
-    return { rejectUnauthorized: false };
+function resolveSslOption(
+  connectionString?: string,
+  hostOverride?: string,
+): boolean | { rejectUnauthorized: boolean } | undefined {
+  const explicit = process.env['DATABASE_SSL']?.trim().toLowerCase();
+  if (['false', 'disable', 'off'].includes(explicit || '')) return false;
+  if (['true', 'require', 'verify-ca', 'verify-full'].includes(explicit || '')) {
+    return { rejectUnauthorized: true };
   }
-  if (explicit === 'false') {
-    return false;
+  let host = hostOverride?.toLowerCase();
+  if (!host && connectionString) {
+    try {
+      host = new URL(connectionString).hostname.toLowerCase();
+    } catch {
+      return undefined;
+    }
   }
-  if (!connectionString) return undefined;
-  try {
-    const parsed = new URL(connectionString);
-    const host = parsed.hostname.toLowerCase();
-    const isInternal =
-      host === 'localhost' ||
-      host === '127.0.0.1' ||
-      host.endsWith('.railway.internal') ||
-      host.endsWith('.internal');
-    if (isInternal) return false;
-    return { rejectUnauthorized: false };
-  } catch {
-    return undefined;
-  }
+  if (!host) return undefined;
+  const isInternal =
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host.endsWith('.railway.internal') ||
+    host.endsWith('.internal');
+  return isInternal ? false : { rejectUnauthorized: true };
 }
 
 export const createPool = () => {
   if (!global._postgresPool) {
     const connectionString = process.env['DATABASE_URL']?.trim();
-    const ssl = resolveSslOption(connectionString);
+    const sqlHost = process.env['SQL_HOST']?.trim();
+    const ssl = resolveSslOption(connectionString, sqlHost);
 
     global._postgresPool = connectionString
       ? new Pool({
@@ -44,18 +47,24 @@ export const createPool = () => {
           ssl,
           max: 15,
           connectionTimeoutMillis: 15000,
+          idleTimeoutMillis: 30000,
+          keepAlive: true,
         })
       : new Pool({
-          host: process.env['SQL_HOST'],
-          user: process.env['SQL_USER'],
-          password: process.env['SQL_PASSWORD'],
+          host: sqlHost,
+          port: Number(process.env['SQL_PORT']) || 5432,
+          user: process.env['SQL_USER'] || process.env['SQL_ADMIN_USER'],
+          password: process.env['SQL_PASSWORD'] || process.env['SQL_ADMIN_PASSWORD'],
           database: process.env['SQL_DB_NAME'],
+          ssl,
           max: 10,
           connectionTimeoutMillis: 15000,
+          idleTimeoutMillis: 30000,
+          keepAlive: true,
         });
 
     global._postgresPool.on('error', (err) => {
-      console.error('Unexpected error on idle SQL pool client:', err);
+      console.error('Unexpected error on idle PostgreSQL pool client:', err);
     });
   }
   return global._postgresPool;
@@ -678,36 +687,46 @@ function createInMemoryDatabase() {
     return builder;
   };
 
-  return {
+  const inMemDb = {
     select: (projection?: Record<string, unknown>) => makeSelectBuilder(projection),
     insert: (table: Table) => makeInsertBuilder(table),
     update: (table: Table) => makeUpdateBuilder(table),
     delete: (table: Table) => makeDeleteBuilder(table),
+    execute: async () => ({ rows: [] }),
+    transaction: async <T>(fn: (tx: NodePgDatabase<typeof schema>) => Promise<T>): Promise<T> =>
+      fn(inMemDb as unknown as NodePgDatabase<typeof schema>),
     query: new Proxy({}, { get: () => ({ findMany: async () => [], findFirst: async () => null }) }),
-  } as unknown as NodePgDatabase<typeof schema>;
+  };
+
+  return inMemDb as unknown as NodePgDatabase<typeof schema>;
 }
 
-const hasDbConfig = Boolean(process.env['DATABASE_URL']?.trim() || process.env['SQL_HOST']?.trim());
+const databaseUrl = process.env['DATABASE_URL']?.trim();
+const sqlHost = process.env['SQL_HOST']?.trim();
+const sqlDatabase = process.env['SQL_DB_NAME']?.trim();
+const sqlUser = (process.env['SQL_USER'] || process.env['SQL_ADMIN_USER'] || '').trim();
+const sqlPassword = process.env['SQL_PASSWORD'] || process.env['SQL_ADMIN_PASSWORD'] || '';
+const hasDbConfig = Boolean(databaseUrl || (sqlHost && sqlDatabase && sqlUser && sqlPassword));
+const isProduction = process.env['NODE_ENV'] === 'production';
+
+if (!databaseUrl && sqlHost && !(sqlDatabase && sqlUser && sqlPassword)) {
+  throw new Error('Incomplete SQL_* configuration. Set SQL_HOST, SQL_DB_NAME, SQL_USER and SQL_PASSWORD, or use DATABASE_URL.');
+}
+if (!hasDbConfig && isProduction) {
+  throw new Error('PostgreSQL is required in production. Set DATABASE_URL to the Railway Postgres reference variable.');
+}
 
 let db: NodePgDatabase<typeof schema>;
 let dbPool: Pool;
 
 if (hasDbConfig) {
-  try {
-    const pool = createPool();
-    db = drizzle(pool, { schema });
-    dbPool = pool;
-  } catch (err) {
-    console.warn('[AI Studio] Database connection failed — using in-memory mock:', err);
-    db = createInMemoryDatabase();
-    dbPool = {
-      query: async () => ({ rows: [{ '?column?': 1 }] }),
-      connect: async () => ({ query: async () => ({ rows: [] }), release: () => {} }),
-      on: () => {},
-    } as unknown as Pool;
-  }
+  // Pool construction is lazy; assertDatabaseReady() performs the actual connection
+  // check before the HTTP server starts accepting traffic.
+  const pool = createPool();
+  db = drizzle(pool, { schema });
+  dbPool = pool;
 } else {
-  console.warn('[AI Studio] DATABASE_URL/SQL_HOST not configured — using in-memory database mock');
+  console.warn('[VornRoom] PostgreSQL is not configured; using the development-only in-memory mock.');
   db = createInMemoryDatabase();
   dbPool = {
     query: async () => ({ rows: [{ '?column?': 1 }] }),
@@ -716,5 +735,21 @@ if (hasDbConfig) {
   } as unknown as Pool;
 }
 
-export { db, dbPool };
+/** Fail fast instead of serving a production app backed by an unreachable database. */
+export async function assertDatabaseReady(): Promise<void> {
+  if (!hasDbConfig) {
+    if (isProduction) throw new Error('PostgreSQL is not configured. Set DATABASE_URL in Railway.');
+    return;
+  }
 
+  try {
+    await dbPool.query('SELECT 1');
+    await dbPool.query('ALTER TABLE sessions ADD COLUMN IF NOT EXISTS active_document_view jsonb');
+  } catch (error) {
+    console.error('[VornRoom] PostgreSQL connection check failed:', error);
+    throw new Error('PostgreSQL is unavailable. Check DATABASE_URL, credentials, networking, and DATABASE_SSL.');
+  }
+}
+
+export const isPostgresConfigured = hasDbConfig;
+export { db, dbPool };

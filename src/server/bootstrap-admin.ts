@@ -1,14 +1,13 @@
+import 'dotenv/config';
 import crypto from 'node:crypto';
-import dotenv from 'dotenv';
 import { eq } from 'drizzle-orm';
-import { db } from '../db/index.ts';
+import { assertDatabaseReady, db, isPostgresConfigured } from '../db/index.ts';
 import { platformSettings, users } from '../db/schema.ts';
 import { ALL_PLATFORM_PERMISSIONS, PLATFORM_ROLES } from '../shared/capabilities.ts';
 import { isBootstrapNeeded } from './authRoutes.ts';
 import { evaluatePasswordStrength, hashPassword, recordAuditEvent, recordSecurityEvent } from './security.ts';
 import { ensureBaselinePlans, ensurePlatformSettings } from './seed.ts';
 
-dotenv.config();
 
 function parseArg(flag: string): string {
   const idx = process.argv.indexOf(flag);
@@ -18,6 +17,10 @@ function parseArg(flag: string): string {
 }
 
 async function main() {
+  if (!isPostgresConfigured) {
+    throw new Error('Super Admin bootstrap requires PostgreSQL. Set DATABASE_URL before running this command.');
+  }
+  await assertDatabaseReady();
   await ensureBaselinePlans();
   const settings = await ensurePlatformSettings();
   const needed = await isBootstrapNeeded();
@@ -28,8 +31,8 @@ async function main() {
 
   const username = (parseArg('--username') || process.env['SUPER_ADMIN_USERNAME'] || '').trim().toLowerCase();
   const password = parseArg('--password') || process.env['SUPER_ADMIN_PASSWORD'] || '';
-  const displayName = (parseArg('--name') || 'مدیر ارشد پلتفرم').trim();
-  const email = (parseArg('--email') || '').trim().toLowerCase();
+  const displayName = (parseArg('--name') || process.env['SUPER_ADMIN_DISPLAY_NAME'] || 'مدیر ارشد پلتفرم').trim();
+  const email = (parseArg('--email') || process.env['SUPER_ADMIN_EMAIL'] || '').trim().toLowerCase();
 
   if (!username || username.length < 3 || !/^[a-z0-9][a-z0-9._-]*[a-z0-9]$/.test(username)) {
     console.error('Usage: npx tsx src/server/bootstrap-admin.ts --username <min-3-alnum> --password <strong-password>');

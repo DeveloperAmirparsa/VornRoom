@@ -180,11 +180,27 @@ export interface SessionRecord {
   enabledTools: Record<string, boolean>;
   status: 'active' | 'closed';
   aiConsentEnabled: boolean;
+  activeDocumentAssetId?: string | null;
+  activeDocumentPage?: number;
+  activeDocumentView?: PresenterDocumentView | null;
   startedAt: string;
   endedAt: string | null;
   scheduledFor?: string | null;
   participantCount?: number;
   registrationCount?: number;
+}
+
+export type PdfFitMode = 'fit-page' | 'fit-width' | 'custom';
+export type DocumentViewMode = 'follow' | 'independent';
+
+export interface PresenterDocumentView {
+  assetId: string | null;
+  pageIndex: number;
+  zoom: number;
+  fitMode: PdfFitMode;
+  viewportX: number;
+  viewportY: number;
+  updatedAt?: string;
 }
 
 export interface WebinarTicketTier {
@@ -256,12 +272,17 @@ export interface PublicWebinarItem {
   registeredCount: number;
 }
 
+export const DISCONNECT_GRACE_MS = 15_000;
+
 export interface RoomParticipant {
   id: string;
   participantKey: string;
+  roomSessionId?: string;
+  connGen?: number;
   displayName: string;
   role: 'host' | 'moderator' | 'participant' | 'guest';
   status: 'waiting' | 'joined' | 'left' | 'removed' | 'banned';
+  connectionStatus?: 'connected' | 'reconnecting' | 'offline';
   handRaised: boolean;
   micMutedByHost: boolean;
   camDisabledByHost: boolean;
@@ -275,6 +296,7 @@ export interface RoomParticipant {
 
 export interface WhiteboardOp {
   id?: string;
+  documentAssetId?: string | null;
   pageIndex: number;
   seq: number;
   objectId: string;
@@ -284,6 +306,7 @@ export interface WhiteboardOp {
 }
 
 export interface WhiteboardLaserState {
+  documentAssetId?: string | null;
   authorKey: string;
   displayName: string;
   pageIndex: number;
@@ -293,6 +316,7 @@ export interface WhiteboardLaserState {
 }
 
 export interface WhiteboardDraftState {
+  documentAssetId?: string | null;
   authorKey: string;
   pageIndex: number;
   objectId: string;

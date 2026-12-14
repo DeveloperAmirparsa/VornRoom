@@ -22,7 +22,6 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
 import { formatNumber } from '../shared/i18n.ts';
 import type { WhiteboardDraftState, WhiteboardLaserState, WhiteboardOp } from '../shared/types.ts';
 
@@ -81,6 +80,23 @@ interface WhiteboardCanvasProps {
   syncedPageIndex?: number | null;
   onEmitPageChange?: (pageIndex: number) => void;
   onUploadBackdrop?: (file: File) => Promise<string | null>;
+  documentAssetId?: string | null;
+  pageCountOverride?: number | null;
+  surfaceAspectRatio?: number | null;
+  logicalWidth?: number;
+  logicalHeight?: number;
+  backdropOpacity?: number;
+  canNavigatePages?: boolean;
+  allowImageBackdrop?: boolean;
+  onPageIndexChange?: (pageIndex: number) => void;
+  controlledPageIndex?: number | null;
+  hidePageControls?: boolean;
+  explicitSurfaceSize?: { width: number; height: number } | null;
+  viewportRef?: React.RefObject<HTMLDivElement | null>;
+  onViewportScroll?: React.UIEventHandler<HTMLDivElement>;
+  onViewportWheel?: React.WheelEventHandler<HTMLDivElement>;
+  panMode?: boolean;
+  canPan?: boolean;
 }
 
 const LOGICAL_W = 1280;
@@ -107,34 +123,105 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
   syncedPageIndex,
   onEmitPageChange,
   onUploadBackdrop,
+  documentAssetId = null,
+  pageCountOverride = null,
+  surfaceAspectRatio = null,
+  logicalWidth = LOGICAL_W,
+  logicalHeight = LOGICAL_H,
+  backdropOpacity = 0.65,
+  canNavigatePages = true,
+  allowImageBackdrop = true,
+  onPageIndexChange,
+  controlledPageIndex = null,
+  hidePageControls = false,
+  explicitSurfaceSize = null,
+  viewportRef,
+  onViewportScroll,
+  onViewportWheel,
+  panMode = false,
+  canPan = true,
 }) => {
   const isFa = locale === 'fa';
+  const staticCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const internalSurfaceContainerRef = useRef<HTMLDivElement | null>(null);
+  const surfaceContainerRef = viewportRef ?? internalSurfaceContainerRef;
+  const backdropImageRef = useRef<HTMLImageElement | null>(null);
+  const [surfaceSize, setSurfaceSize] = useState({ width: 0, height: 0 });
   const textInputRef = useRef<HTMLTextAreaElement | null>(null);
 
-  const [pageIndex, setPageIndex] = useState(0);
-  const [pageCount, setPageCount] = useState(4);
+  const [internalPageIndex, setInternalPageIndex] = useState(0);
+  const [pageCount, setPageCount] = useState(pageCountOverride ?? 4);
   const [followHostPage, setFollowHostPage] = useState(true);
+  const pageIndex =
+    typeof controlledPageIndex === 'number'
+      ? Math.max(0, Math.min(pageCount - 1, Math.trunc(controlledPageIndex)))
+      : internalPageIndex;
   const [tool, setTool] = useState<ToolType>('pen');
   const [color, setColor] = useState('#502D55');
   const [strokeWidth, setStrokeWidth] = useState(3);
   const [fontSize, setFontSize] = useState(24);
   const [defaultTextDir, setDefaultTextDir] = useState<'rtl' | 'ltr' | 'auto'>('auto');
-  const [localRedoStack, setLocalRedoStack] = useState<BoardShape[]>([]);
+  const [localRedoStack, setLocalRedoStack] = useState<{ pageIndex: number; shape: BoardShape }[]>([]);
   const [laserPoint, setLaserPoint] = useState<{ x: number; y: number } | null>(null);
   const [draftShape, setDraftShape] = useState<BoardShape | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [textEditor, setTextEditor] = useState<TextEditorState | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const [uploadingBackdrop, setUploadingBackdrop] = useState(false);
+  const [isPanning, setIsPanning] = useState(false);
+  const [spacePanHeld, setSpacePanHeld] = useState(false);
 
   const dragStartRef = useRef<{ x: number; y: number; orig?: BoardShape } | null>(null);
+  const panDragRef = useRef<{ startX: number; startY: number; scrollLeft: number; scrollTop: number } | null>(null);
   const erasingPointerRef = useRef(false);
   const erasedIdsRef = useRef<Set<string>>(new Set());
   const lastDraftEmitRef = useRef(0);
   const lastLaserEmitRef = useRef(0);
   const [localBackdropUrl, setLocalBackdropUrl] = useState<string | null>(null);
   const [fontsLoadedTick, setFontsLoadedTick] = useState(0);
+  const canvasWidth = Math.max(320, Math.round(logicalWidth));
+  const canvasHeight = Math.max(240, Math.round(logicalHeight));
+
+  useEffect(() => {
+    if (typeof pageCountOverride === 'number' && Number.isFinite(pageCountOverride)) {
+      const safeCount = Math.max(1, Math.min(500, Math.trunc(pageCountOverride)));
+      setPageCount(safeCount);
+      setInternalPageIndex((current) => Math.min(current, safeCount - 1));
+    }
+  }, [pageCountOverride]);
+
+  useEffect(() => {
+    setSelectedId(null);
+    setTextEditor(null);
+    setConfirmClear(false);
+    setDraftShape(null);
+    dragStartRef.current = null;
+    setLaserPoint(null);
+  }, [controlledPageIndex]);
+
+  useEffect(() => {
+    const host = surfaceContainerRef.current;
+    if (!host) return;
+    const update = () => {
+      const rect = host.getBoundingClientRect();
+      let width = Math.max(1, rect.width - 16);
+      let height = Math.max(1, rect.height - 16);
+      if (surfaceAspectRatio && Number.isFinite(surfaceAspectRatio) && surfaceAspectRatio > 0) {
+        if (width / height > surfaceAspectRatio) width = height * surfaceAspectRatio;
+        else height = width / surfaceAspectRatio;
+      }
+      setSurfaceSize((previous) =>
+        Math.abs(previous.width - width) < 1 && Math.abs(previous.height - height) < 1
+          ? previous
+          : { width, height },
+      );
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(host);
+    return () => observer.disconnect();
+  }, [surfaceAspectRatio]);
 
   // Re-render once custom Persian Vazirmatn font finishes loading
   useEffect(() => {
@@ -143,23 +230,25 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
     }
   }, []);
 
-  // Follow presenter page changes when enabled
+  // Follow presenter page changes when enabled (only in uncontrolled mode)
   useEffect(() => {
+    if (typeof controlledPageIndex === 'number') return;
     if (typeof syncedPageIndex === 'number' && followHostPage) {
-      setPageIndex(syncedPageIndex);
-      if (syncedPageIndex + 1 > pageCount) {
-        setPageCount(Math.min(10, syncedPageIndex + 1));
-      }
+      const nextPage = Math.max(0, Math.min(pageCount - 1, Math.trunc(syncedPageIndex)));
+      setInternalPageIndex(nextPage);
+      onPageIndexChange?.(nextPage);
+      if (pageCountOverride == null && nextPage + 1 > pageCount) setPageCount(Math.min(10, nextPage + 1));
     }
-  }, [syncedPageIndex, followHostPage, pageCount]);
+  }, [controlledPageIndex, syncedPageIndex, followHostPage, pageCount, pageCountOverride, onPageIndexChange]);
 
-  // Expand available pages if server history already has higher page indices
+  // Expand the ordinary whiteboard only. PDF page counts come from PDF.js.
   useEffect(() => {
-    const maxOpPage = ops.reduce((max, o) => Math.max(max, o.pageIndex), 0);
-    if (maxOpPage + 1 > pageCount) {
-      setPageCount(Math.min(10, maxOpPage + 1));
-    }
-  }, [ops, pageCount]);
+    if (pageCountOverride != null) return;
+    const maxOpPage = ops
+      .filter((op) => (op.documentAssetId ?? null) === (documentAssetId ?? null))
+      .reduce((max, operation) => Math.max(max, operation.pageIndex), 0);
+    if (maxOpPage + 1 > pageCount) setPageCount(Math.min(10, maxOpPage + 1));
+  }, [ops, pageCount, pageCountOverride, documentAssetId]);
 
   // Auto-focus inline Persian text editor when opened
   useEffect(() => {
@@ -175,7 +264,7 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
     let bUrl: string | null = null;
 
     const pageOps = ops
-      .filter((o) => o.pageIndex === pageIndex)
+      .filter((o) => o.pageIndex === pageIndex && (o.documentAssetId ?? null) === (documentAssetId ?? null))
       .sort((a, b) => a.seq - b.seq);
 
     for (const op of pageOps) {
@@ -197,7 +286,7 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
       }
     }
     return { shapes: Array.from(map.values()), resolvedGrid: gMode, syncedBackdrop: bUrl };
-  }, [ops, pageIndex]);
+  }, [ops, pageIndex, documentAssetId]);
 
   const effectiveBackdrop = syncedBackdrop || localBackdropUrl || backdropImageUrl || null;
 
@@ -221,62 +310,8 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
     return { x: leftX, y: anchorY, width: maxW, height: totalH, dir, size, lineHeight };
   }, []);
 
-  // Draw canvas frame
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    const W = canvas.width;
-    const H = canvas.height;
-    ctx.clearRect(0, 0, W, H);
-
-    // Translucent/white canvas background so backdrop image underneath shows cleanly when present
-    if (!effectiveBackdrop) {
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(0, 0, W, H);
-    } else {
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
-      ctx.fillRect(0, 0, W, H);
-    }
-
-    if (resolvedGrid === 'grid') {
-      ctx.strokeStyle = 'rgba(147, 80, 115, 0.14)';
-      ctx.lineWidth = 1;
-      for (let x = 0; x < W; x += 32) {
-        ctx.beginPath();
-        ctx.moveTo(x, 0);
-        ctx.lineTo(x, H);
-        ctx.stroke();
-      }
-      for (let y = 0; y < H; y += 32) {
-        ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.lineTo(W, y);
-        ctx.stroke();
-      }
-    } else if (resolvedGrid === 'lined') {
-      ctx.strokeStyle = 'rgba(147, 80, 115, 0.18)';
-      ctx.lineWidth = 1;
-      for (let y = 48; y < H; y += 38) {
-        ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.lineTo(W, y);
-        ctx.stroke();
-      }
-    } else if (resolvedGrid === 'dots') {
-      ctx.fillStyle = 'rgba(80, 45, 85, 0.18)';
-      for (let x = 24; x < W; x += 28) {
-        for (let y = 24; y < H; y += 28) {
-          ctx.beginPath();
-          ctx.arc(x, y, 1.3, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-    }
-
-    const drawShape = (s: BoardShape, isSelected: boolean, isRemotePreview = false) => {
+  const drawShapeOnCtx = useCallback(
+    (ctx: CanvasRenderingContext2D, s: BoardShape, isRemotePreview = false) => {
       ctx.save();
       ctx.strokeStyle = s.color;
       ctx.fillStyle = s.color;
@@ -352,43 +387,140 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
           ctx.fillText(line, s.x1!, s.y1! + idx * lineHeight);
         });
       }
+      ctx.restore();
+    },
+    [],
+  );
 
-      if (isSelected) {
-        ctx.globalAlpha = 1;
-        ctx.strokeStyle = '#935073';
-        ctx.lineWidth = 1.5;
-        ctx.setLineDash([5, 4]);
-        if (s.tool === 'text') {
-          const box = getTextMetricsBox(ctx, s);
-          ctx.strokeRect(box.x - 8, box.y - 6, box.width + 16, box.height + 12);
-        } else {
-          const bx = s.points ? Math.min(...s.points.map((p) => p.x)) : Math.min(s.x1 ?? 0, s.x2 ?? s.x1 ?? 0);
-          const by = s.points ? Math.min(...s.points.map((p) => p.y)) : Math.min(s.y1 ?? 0, s.y2 ?? s.y1 ?? 0);
-          const bw = s.points
-            ? Math.max(24, Math.max(...s.points.map((p) => p.x)) - bx)
-            : Math.max(24, Math.abs((s.x2 ?? (s.x1 ?? 0) + 60) - (s.x1 ?? 0)));
-          const bh = s.points
-            ? Math.max(24, Math.max(...s.points.map((p) => p.y)) - by)
-            : Math.max(24, Math.abs((s.y2 ?? (s.y1 ?? 0) + 28) - (s.y1 ?? 0)));
-          ctx.strokeRect(bx - 6, by - 6, bw + 12, bh + 12);
+  const draggedOrigId = draftShape && dragStartRef.current?.orig ? dragStartRef.current.orig.objectId : null;
+
+  // Static Cached Canvas Layer: Wash, Grid, and Committed Shapes
+  useEffect(() => {
+    const canvas = staticCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const W = canvas.width;
+    const H = canvas.height;
+    ctx.clearRect(0, 0, W, H);
+
+    // PDF pages are rendered underneath this transparent annotation layer.
+    // Ordinary whiteboard backdrops retain the subtle wash used by the board.
+    if (!effectiveBackdrop) {
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, W, H);
+    } else if (!(documentAssetId && backdropImageUrl)) {
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    if (resolvedGrid === 'grid') {
+      ctx.strokeStyle = 'rgba(147, 80, 115, 0.14)';
+      ctx.lineWidth = 1;
+      for (let x = 0; x < W; x += 32) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, H);
+        ctx.stroke();
+      }
+      for (let y = 0; y < H; y += 32) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(W, y);
+        ctx.stroke();
+      }
+    } else if (resolvedGrid === 'lined') {
+      ctx.strokeStyle = 'rgba(147, 80, 115, 0.18)';
+      ctx.lineWidth = 1;
+      for (let y = 48; y < H; y += 38) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(W, y);
+        ctx.stroke();
+      }
+    } else if (resolvedGrid === 'dots') {
+      ctx.fillStyle = 'rgba(80, 45, 85, 0.18)';
+      for (let x = 24; x < W; x += 28) {
+        for (let y = 24; y < H; y += 28) {
+          ctx.beginPath();
+          ctx.arc(x, y, 1.3, 0, Math.PI * 2);
+          ctx.fill();
         }
       }
-      ctx.restore();
-    };
+    }
 
     for (const s of shapes) {
-      if (dragStartRef.current?.orig?.objectId === s.objectId && draftShape) continue;
-      drawShape(s, s.objectId === selectedId);
+      if (draggedOrigId === s.objectId) continue;
+      drawShapeOnCtx(ctx, s, false);
     }
+  }, [
+    shapes,
+    draggedOrigId,
+    resolvedGrid,
+    pageIndex,
+    documentAssetId,
+    backdropImageUrl,
+    effectiveBackdrop,
+    fontsLoadedTick,
+    drawShapeOnCtx,
+  ]);
+
+  // Interactive Overlay Layer: Active Drafts, Selection Box, Remote Drafts, Laser Pointers
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const W = canvas.width;
+    const H = canvas.height;
+    ctx.clearRect(0, 0, W, H);
 
     // Remote real-time in-flight drafts
     for (const d of Object.values(remoteDrafts)) {
-      if (d.pageIndex === pageIndex && d.shape) {
-        drawShape(d.shape as unknown as BoardShape, false, true);
+      if (d.pageIndex === pageIndex && (d.documentAssetId ?? null) === (documentAssetId ?? null) && d.shape) {
+        drawShapeOnCtx(ctx, d.shape as unknown as BoardShape, true);
       }
     }
 
-    if (draftShape) drawShape(draftShape, draftShape.objectId === selectedId);
+    if (draftShape) {
+      drawShapeOnCtx(ctx, draftShape, false);
+    }
+
+    // Selection bounding box for selected committed or dragged shape
+    const selectedShape =
+      draftShape && draftShape.objectId === selectedId
+        ? draftShape
+        : selectedId
+          ? shapes.find((s) => s.objectId === selectedId)
+          : undefined;
+    if (selectedShape) {
+      ctx.save();
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = '#935073';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([5, 4]);
+      if (selectedShape.tool === 'text') {
+        const box = getTextMetricsBox(ctx, selectedShape);
+        ctx.strokeRect(box.x - 8, box.y - 6, box.width + 16, box.height + 12);
+      } else {
+        const bx = selectedShape.points
+          ? Math.min(...selectedShape.points.map((p) => p.x))
+          : Math.min(selectedShape.x1 ?? 0, selectedShape.x2 ?? selectedShape.x1 ?? 0);
+        const by = selectedShape.points
+          ? Math.min(...selectedShape.points.map((p) => p.y))
+          : Math.min(selectedShape.y1 ?? 0, selectedShape.y2 ?? selectedShape.y1 ?? 0);
+        const bw = selectedShape.points
+          ? Math.max(24, Math.max(...selectedShape.points.map((p) => p.x)) - bx)
+          : Math.max(24, Math.abs((selectedShape.x2 ?? (selectedShape.x1 ?? 0) + 60) - (selectedShape.x1 ?? 0)));
+        const bh = selectedShape.points
+          ? Math.max(24, Math.max(...selectedShape.points.map((p) => p.y)) - by)
+          : Math.max(24, Math.abs((selectedShape.y2 ?? (selectedShape.y1 ?? 0) + 28) - (selectedShape.y1 ?? 0)));
+        ctx.strokeRect(bx - 6, by - 6, bw + 12, bh + 12);
+      }
+      ctx.restore();
+    }
 
     // Local laser pointer
     if (laserPoint) {
@@ -405,7 +537,7 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
 
     // Remote laser pointers synced from instructor / collaborators
     for (const rl of Object.values(remoteLasers)) {
-      if (!rl.active || rl.pageIndex !== pageIndex) continue;
+      if (!rl.active || rl.pageIndex !== pageIndex || (rl.documentAssetId ?? null) !== (documentAssetId ?? null)) continue;
       ctx.save();
       ctx.fillStyle = '#EF4444';
       ctx.beginPath();
@@ -429,15 +561,14 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
   }, [
     shapes,
     draftShape,
-    resolvedGrid,
     selectedId,
     laserPoint,
     remoteDrafts,
     remoteLasers,
     pageIndex,
-    effectiveBackdrop,
-    fontsLoadedTick,
+    documentAssetId,
     getTextMetricsBox,
+    drawShapeOnCtx,
   ]);
 
   const getCoords = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -570,7 +701,33 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
     setTextEditor(null);
   };
 
+  const shouldPanWithPointer = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!explicitSurfaceSize || !canPan) return false;
+    if (e.button === 1 || spacePanHeld || panMode) return true;
+    if (!canDraw) return true;
+    return false;
+  };
+
   const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (shouldPanWithPointer(e)) {
+      const vp = surfaceContainerRef.current;
+      if (vp) {
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore
+        }
+        panDragRef.current = {
+          startX: e.clientX,
+          startY: e.clientY,
+          scrollLeft: vp.scrollLeft,
+          scrollTop: vp.scrollTop,
+        };
+        setIsPanning(true);
+      }
+      return;
+    }
+
     const pt = getCoords(e);
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -578,6 +735,7 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
       // Ignore if pointer capture is unavailable
     }
     if (tool === 'laser') {
+      if (!canDraw) return;
       setLaserPoint({ x: pt.x, y: pt.y });
       emitThrottledLaser(pt.x, pt.y, true);
       return;
@@ -649,8 +807,16 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
   };
 
   const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (panDragRef.current) {
+      const vp = surfaceContainerRef.current;
+      if (vp) {
+        vp.scrollLeft = panDragRef.current.scrollLeft - (e.clientX - panDragRef.current.startX);
+        vp.scrollTop = panDragRef.current.scrollTop - (e.clientY - panDragRef.current.startY);
+      }
+      return;
+    }
     const pt = getCoords(e);
-    if (tool === 'laser' && e.buttons === 1) {
+    if (tool === 'laser' && canDraw && e.buttons === 1) {
       setLaserPoint({ x: pt.x, y: pt.y });
       emitThrottledLaser(pt.x, pt.y, true);
       return;
@@ -710,9 +876,16 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
         // Ignore
       }
     }
+    if (panDragRef.current) {
+      panDragRef.current = null;
+      setIsPanning(false);
+      return;
+    }
     if (tool === 'laser') {
-      setLaserPoint(null);
-      emitThrottledLaser(0, 0, false);
+      if (canDraw) {
+        setLaserPoint(null);
+        emitThrottledLaser(0, 0, false);
+      }
       return;
     }
     if (tool === 'eraser') {
@@ -735,7 +908,7 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
     }
     dragStartRef.current = null;
     if (!draftShape) return;
-    setLocalRedoStack([]);
+    setLocalRedoStack((prev) => prev.filter((item) => item.pageIndex !== pageIndex));
     onEmitDraft?.(pageIndex, draftShape.objectId, null);
     onEmitOp({
       pageIndex,
@@ -748,7 +921,7 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
   };
 
   const onDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (!canDraw) return;
+    if (!canDraw || (canPan && (panMode || spacePanHeld))) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
@@ -765,7 +938,7 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
   const handleUndo = useCallback(() => {
     if (!canDraw || shapes.length === 0) return;
     const last = shapes[shapes.length - 1];
-    setLocalRedoStack((prev) => [...prev, last]);
+    setLocalRedoStack((prev) => [...prev, { pageIndex, shape: last }]);
     onEmitOp({
       pageIndex,
       objectId: last.objectId,
@@ -775,16 +948,29 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
     });
   }, [canDraw, shapes, pageIndex, authorKey, onEmitOp]);
 
+  const pageRedoCount = useMemo(
+    () => localRedoStack.filter((entry) => entry.pageIndex === pageIndex).length,
+    [localRedoStack, pageIndex],
+  );
+
   const handleRedo = useCallback(() => {
-    if (!canDraw || localRedoStack.length === 0) return;
-    const item = localRedoStack[localRedoStack.length - 1];
-    setLocalRedoStack((prev) => prev.slice(0, -1));
+    if (!canDraw) return;
+    let targetIdx = -1;
+    for (let i = localRedoStack.length - 1; i >= 0; i -= 1) {
+      if (localRedoStack[i].pageIndex === pageIndex) {
+        targetIdx = i;
+        break;
+      }
+    }
+    if (targetIdx < 0) return;
+    const entry = localRedoStack[targetIdx];
+    setLocalRedoStack((prev) => prev.filter((_, idx) => idx !== targetIdx));
     onEmitOp({
       pageIndex,
-      objectId: item.objectId,
+      objectId: entry.shape.objectId,
       opType: 'add',
       authorKey,
-      payload: item as unknown as Record<string, unknown>,
+      payload: entry.shape as unknown as Record<string, unknown>,
     });
   }, [canDraw, localRedoStack, pageIndex, authorKey, onEmitOp]);
 
@@ -844,6 +1030,7 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
 
   const handleDownloadPng = () => {
     const canvas = canvasRef.current;
+    const staticCanvas = staticCanvasRef.current;
     if (!canvas) return;
     const exportCanvas = document.createElement('canvas');
     exportCanvas.width = canvas.width;
@@ -852,6 +1039,12 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
     if (!ectx) return;
     ectx.fillStyle = '#FFFFFF';
     ectx.fillRect(0, 0, exportCanvas.width, exportCanvas.height);
+    if (backdropImageRef.current && effectiveBackdrop) {
+      ectx.drawImage(backdropImageRef.current, 0, 0, exportCanvas.width, exportCanvas.height);
+    }
+    if (staticCanvas) {
+      ectx.drawImage(staticCanvas, 0, 0);
+    }
     ectx.drawImage(canvas, 0, 0);
     const link = document.createElement('a');
     link.download = `whiteboard-page-${pageIndex + 1}.png`;
@@ -860,15 +1053,23 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
   };
 
   const handleSelectPage = (p: number) => {
-    setPageIndex(p);
+    const nextPage = Math.max(0, Math.min(pageCount - 1, Math.trunc(p)));
+    if (typeof controlledPageIndex !== 'number') {
+      setInternalPageIndex(nextPage);
+    }
     setSelectedId(null);
     setTextEditor(null);
     setConfirmClear(false);
-    onEmitPageChange?.(p);
+    onPageIndexChange?.(nextPage);
+    onEmitPageChange?.(nextPage);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (textEditor) return;
+    if (explicitSurfaceSize && canPan && e.code === 'Space') {
+      e.preventDefault();
+      if (!e.repeat) setSpacePanHeld(true);
+    }
     if (!canDraw) return;
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
       e.preventDefault();
@@ -897,6 +1098,12 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
     if (nextTool) setTool(nextTool);
   };
 
+  const handleKeyUp = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.code === 'Space') {
+      setSpacePanHeld(false);
+    }
+  };
+
   const nextGrid = (): GridMode => {
     if (resolvedGrid === 'dots') return 'grid';
     if (resolvedGrid === 'grid') return 'lined';
@@ -904,16 +1111,20 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
     return 'dots';
   };
 
+  const effectivePanCursor = Boolean(explicitSurfaceSize && canPan && (panMode || spacePanHeld || !canDraw));
+
   return (
     <div
       tabIndex={0}
       onKeyDown={handleKeyDown}
-      className="flex flex-col h-full gap-2.5 outline-none"
+      onKeyUp={handleKeyUp}
+      onBlur={() => setSpacePanHeld(false)}
+      className="flex flex-col h-full gap-2 outline-none"
     >
       {/* Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-[16px] fv-glass">
+      <div className="vr-card p-2 sm:p-2.5 flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
         {/* Drawing & Shape Tools */}
-        <div className="flex flex-nowrap sm:flex-wrap items-center gap-1 overflow-x-auto sm:overflow-visible fv-palette-scroll max-w-full pb-1 sm:pb-0">
+        <div className="flex items-center gap-1 overflow-x-auto fv-palette-scroll max-w-full pb-1 lg:pb-0">
           {[
             { id: 'select', icon: MousePointer, label: isFa ? 'انتخاب (V)' : 'Select (V)' },
             { id: 'pen', icon: Pen, label: isFa ? 'قلم (P)' : 'Pen (P)' },
@@ -929,74 +1140,75 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
             const Icon = item.icon;
             const active = tool === item.id;
             return (
-              <motion.button
+              <button
                 key={item.id}
                 type="button"
-                whileTap={{ scale: 0.94 }}
                 disabled={!canDraw}
                 title={item.label}
                 aria-label={item.label}
+                aria-pressed={active}
                 onClick={() => {
                   setTool(item.id as ToolType);
                   setTextEditor(null);
                 }}
-                className={`h-9 px-2.5 rounded-[10px] inline-flex items-center gap-1 text-xs font-medium cursor-pointer disabled:opacity-40 whitespace-nowrap shrink-0 transition-all ${
+                className={`min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 sm:h-9 px-2.5 rounded-[var(--vr-radius-md)] inline-flex items-center justify-center gap-1.5 text-xs font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0 transition-colors ${
                   active
-                    ? 'bg-gradient-to-r from-[#502D55] to-[#935073] text-[#F8F4E9] shadow-sm'
-                    : 'hover:bg-[#502D55]/10 dark:hover:bg-[#F6DBC0]/12 text-[var(--fv-ink)]'
+                    ? 'bg-[var(--vr-primary)] text-[var(--vr-primary-ink)] shadow-[var(--vr-shadow-xs)]'
+                    : 'text-[var(--vr-ink)] hover:bg-[var(--vr-surface-subtle)]'
                 }`}
               >
-                <Icon className="w-3.5 h-3.5" />
+                <Icon className="w-3.5 h-3.5 shrink-0" />
                 <span className="hidden 2xl:inline">{item.label.split(' (')[0]}</span>
-              </motion.button>
+              </button>
             );
           })}
 
-          <motion.button
+          <button
             type="button"
-            whileTap={{ scale: 0.94 }}
             disabled={!canDraw}
+            aria-pressed={tool === 'laser'}
             onClick={() => {
               setTool('laser');
               setTextEditor(null);
             }}
             title={isFa ? 'نشانگر لیزری' : 'Laser Pointer'}
-            className={`h-9 px-2.5 rounded-[10px] text-xs font-medium cursor-pointer disabled:opacity-40 whitespace-nowrap shrink-0 transition-all ${
+            className={`min-h-[40px] sm:min-h-0 sm:h-9 px-2.5 rounded-[var(--vr-radius-md)] text-xs font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0 transition-colors ${
               tool === 'laser'
-                ? 'bg-rose-600 text-white'
-                : 'hover:bg-[#502D55]/10 dark:hover:bg-[#F6DBC0]/12'
+                ? 'bg-[var(--vr-danger)] text-white'
+                : 'text-[var(--vr-ink)] hover:bg-[var(--vr-surface-subtle)]'
             }`}
           >
             {isFa ? 'لیزر' : 'Laser'}
-          </motion.button>
+          </button>
         </div>
 
         {/* Style, History, Grid, Pages & Export */}
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1">
+        <div className="flex items-center gap-2 overflow-x-auto fv-palette-scroll-hide max-w-full pt-1 border-t border-[var(--vr-border)] lg:border-t-0 lg:pt-0">
+          <div className="flex items-center gap-2 sm:gap-1.5 shrink-0">
             {COLORS.map((c) => (
               <button
                 key={c}
                 type="button"
                 disabled={!canDraw}
                 aria-label={`Color ${c}`}
+                aria-pressed={color === c}
                 onClick={() => setColor(c)}
                 style={{ backgroundColor: c }}
-                className={`w-5 h-5 rounded-full border-2 cursor-pointer transition-transform ${
-                  color === c ? 'border-[#935073] dark:border-[#F6DBC0] scale-115' : 'border-white dark:border-[#2A152E]'
+                className={`w-6 h-6 sm:w-5 sm:h-5 rounded-full border-2 cursor-pointer transition-transform ${
+                  color === c ? 'border-[var(--vr-focus)] scale-115' : 'border-[var(--vr-surface)] ring-1 ring-[var(--vr-border-strong)]'
                 }`}
               />
             ))}
           </div>
 
           {tool === 'text' ? (
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1 shrink-0">
               <select
                 aria-label="Text size"
                 disabled={!canDraw}
                 value={fontSize}
                 onChange={(e) => setFontSize(Number(e.target.value))}
-                className="h-8 px-2 rounded-[8px] vd-surface-input text-xs font-mono-tabular"
+                className="h-8 px-2 rounded-[var(--vr-radius-sm)] border border-[var(--vr-border-strong)] bg-[var(--vr-surface)] text-[var(--vr-ink)] text-xs font-mono-tabular"
               >
                 <option value={18}>18px</option>
                 <option value={24}>24px</option>
@@ -1007,7 +1219,7 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
                 type="button"
                 onClick={() => setDefaultTextDir((d) => (d === 'rtl' ? 'ltr' : d === 'ltr' ? 'auto' : 'rtl'))}
                 title={isFa ? 'جهت متن' : 'Text direction'}
-                className="h-8 px-2 rounded-[8px] vd-surface-input text-xs inline-flex items-center gap-1 cursor-pointer"
+                className="h-8 px-2 rounded-[var(--vr-radius-sm)] border border-[var(--vr-border-strong)] bg-[var(--vr-surface)] text-[var(--vr-ink)] text-xs inline-flex items-center gap-1 cursor-pointer"
               >
                 {defaultTextDir === 'ltr' ? <AlignLeft className="w-3.5 h-3.5" /> : <AlignRight className="w-3.5 h-3.5" />}
                 <span>{defaultTextDir.toUpperCase()}</span>
@@ -1019,7 +1231,7 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
               disabled={!canDraw}
               value={strokeWidth}
               onChange={(e) => setStrokeWidth(Number(e.target.value))}
-              className="h-8 px-2 rounded-[8px] vd-surface-input text-xs font-mono-tabular"
+              className="h-8 px-2 rounded-[var(--vr-radius-sm)] border border-[var(--vr-border-strong)] bg-[var(--vr-surface)] text-[var(--vr-ink)] text-xs font-mono-tabular shrink-0"
             >
               <option value={2}>2px</option>
               <option value={3}>3px</option>
@@ -1033,7 +1245,7 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
               type="button"
               onClick={handleDeleteSelected}
               title={isFa ? 'حذف' : 'Delete selected'}
-              className="h-8 px-2 rounded-[8px] bg-rose-500/15 text-rose-600 dark:text-rose-300 text-xs inline-flex items-center gap-1 cursor-pointer"
+              className="h-8 px-2.5 rounded-[var(--vr-radius-sm)] bg-[var(--vr-danger-soft)] text-[var(--vr-danger)] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
             >
               <Trash2 className="w-3.5 h-3.5" />
               <span>{isFa ? 'حذف' : 'Delete'}</span>
@@ -1045,16 +1257,16 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
             disabled={!canDraw || shapes.length === 0}
             onClick={handleUndo}
             title={isFa ? 'برگشت' : 'Undo'}
-            className="h-8 w-8 inline-flex items-center justify-center rounded-[8px] hover:bg-[#502D55]/10 dark:hover:bg-[#F6DBC0]/12 disabled:opacity-40 cursor-pointer"
+            className="h-8 w-8 shrink-0 inline-flex items-center justify-center rounded-[var(--vr-radius-sm)] text-[var(--vr-ink)] hover:bg-[var(--vr-surface-subtle)] disabled:opacity-40 cursor-pointer"
           >
             <Undo2 className="w-4 h-4" />
           </button>
           <button
             type="button"
-            disabled={!canDraw || localRedoStack.length === 0}
+            disabled={!canDraw || pageRedoCount === 0}
             onClick={handleRedo}
             title={isFa ? 'جلو' : 'Redo'}
-            className="h-8 w-8 inline-flex items-center justify-center rounded-[8px] hover:bg-[#502D55]/10 dark:hover:bg-[#F6DBC0]/12 disabled:opacity-40 cursor-pointer"
+            className="h-8 w-8 shrink-0 inline-flex items-center justify-center rounded-[var(--vr-radius-sm)] text-[var(--vr-ink)] hover:bg-[var(--vr-surface-subtle)] disabled:opacity-40 cursor-pointer"
           >
             <Redo2 className="w-4 h-4" />
           </button>
@@ -1072,7 +1284,7 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
               });
             }}
             title={isFa ? 'تغییر خط‌کش صفحه' : `Grid: ${resolvedGrid}`}
-            className="h-8 px-2 inline-flex items-center gap-1 rounded-[8px] hover:bg-[#502D55]/10 dark:hover:bg-[#F6DBC0]/12 disabled:opacity-40 cursor-pointer text-xs"
+            className="h-8 px-2 shrink-0 inline-flex items-center gap-1 rounded-[var(--vr-radius-sm)] text-[var(--vr-ink)] hover:bg-[var(--vr-surface-subtle)] disabled:opacity-40 cursor-pointer text-xs"
           >
             <Grid className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">
@@ -1094,10 +1306,10 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
             </span>
           </button>
 
-          {canDraw && (
+          {canDraw && allowImageBackdrop && (
             <label
               title={isFa ? 'گذاشتن عکس پس‌زمینه' : 'Place synced image'}
-              className={`h-8 w-8 inline-flex items-center justify-center rounded-[8px] hover:bg-[#502D55]/10 dark:hover:bg-[#F6DBC0]/12 cursor-pointer ${
+              className={`h-8 w-8 shrink-0 inline-flex items-center justify-center rounded-[var(--vr-radius-sm)] text-[var(--vr-ink)] hover:bg-[var(--vr-surface-subtle)] cursor-pointer ${
                 uploadingBackdrop ? 'opacity-50' : ''
               }`}
             >
@@ -1107,12 +1319,12 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
                 accept="image/png,image/jpeg,image/webp"
                 disabled={uploadingBackdrop}
                 onChange={handlePlaceImage}
-                className="hidden"
+                className="sr-only"
               />
             </label>
           )}
 
-          {effectiveBackdrop && canDraw && (
+          {effectiveBackdrop && canDraw && allowImageBackdrop && (
             <button
               type="button"
               onClick={() => {
@@ -1126,7 +1338,7 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
                 });
               }}
               title={isFa ? 'حذف پس‌زمینه' : 'Remove backdrop'}
-              className="h-8 px-2 rounded-[8px] text-xs text-[var(--fv-muted)] hover:text-rose-500 cursor-pointer"
+              className="h-8 px-2 shrink-0 rounded-[var(--vr-radius-sm)] text-xs text-[var(--vr-muted)] hover:text-[var(--vr-danger)] cursor-pointer whitespace-nowrap"
             >
               {isFa ? 'حذف عکس' : 'Clear BG'}
             </button>
@@ -1136,17 +1348,17 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
             type="button"
             onClick={handleDownloadPng}
             title={isFa ? 'دانلود عکس تخته' : 'Download PNG'}
-            className="h-8 w-8 inline-flex items-center justify-center rounded-[8px] hover:bg-[#502D55]/10 dark:hover:bg-[#F6DBC0]/12 cursor-pointer"
+            className="h-8 w-8 shrink-0 inline-flex items-center justify-center rounded-[var(--vr-radius-sm)] text-[var(--vr-ink)] hover:bg-[var(--vr-surface-subtle)] cursor-pointer"
           >
             <Download className="w-4 h-4" />
           </button>
 
           {confirmClear ? (
-            <div className="flex items-center gap-1 bg-rose-500/15 px-2 py-0.5 rounded-[8px] text-xs">
-              <button type="button" onClick={handleClear} className="text-rose-600 dark:text-rose-300 font-semibold cursor-pointer">
+            <div className="flex items-center gap-1.5 bg-[var(--vr-danger-soft)] px-2.5 py-1 rounded-[var(--vr-radius-sm)] text-xs shrink-0">
+              <button type="button" onClick={handleClear} className="text-[var(--vr-danger)] font-semibold cursor-pointer whitespace-nowrap">
                 {isFa ? 'پاک شود؟' : 'Confirm'}
               </button>
-              <button type="button" onClick={() => setConfirmClear(false)} className="text-[var(--fv-muted)] cursor-pointer">
+              <button type="button" onClick={() => setConfirmClear(false)} className="text-[var(--vr-muted)] hover:text-[var(--vr-ink)] cursor-pointer">
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
@@ -1156,97 +1368,133 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
               disabled={!canDraw}
               onClick={() => setConfirmClear(true)}
               title={isFa ? 'پاک کردن صفحه' : 'Clear Page'}
-              className="h-8 w-8 inline-flex items-center justify-center rounded-[8px] text-rose-500 hover:bg-rose-500/15 disabled:opacity-40 cursor-pointer"
+              className="h-8 w-8 shrink-0 inline-flex items-center justify-center rounded-[var(--vr-radius-sm)] text-[var(--vr-danger)] hover:bg-[var(--vr-danger-soft)] disabled:opacity-40 cursor-pointer"
             >
               <Trash2 className="w-4 h-4" />
             </button>
           )}
 
-          {/* Multi-Page Switcher */}
-          <div className="flex items-center gap-1 border-s border-[var(--fv-border)] ps-2">
-            {Array.from({ length: pageCount }, (_, p) => (
-              <button
-                key={p}
-                type="button"
-                onClick={() => handleSelectPage(p)}
-                className={`h-7 px-2 rounded-[7px] text-xs font-mono-tabular cursor-pointer transition-all ${
-                  pageIndex === p
-                    ? 'bg-[#935073] text-[#F8F4E9]'
-                    : 'vd-surface-input text-[var(--fv-muted)]'
-                }`}
-              >
-                {formatNumber(p + 1, locale)}
-              </button>
-            ))}
-            {canDraw && pageCount < 10 && (
-              <button
-                type="button"
-                onClick={() => {
-                  const next = pageCount;
-                  setPageCount((c) => Math.min(10, c + 1));
-                  handleSelectPage(next);
+          {/* PDF documents use compact navigation unless handled by external PDF bar; ordinary whiteboards keep page chips. */}
+          {!hidePageControls && (pageCountOverride != null ? (
+            <div className="flex items-center gap-1.5 border-s border-[var(--vr-border)] ps-2 shrink-0">
+              <button type="button" disabled={!canNavigatePages || pageIndex <= 0} onClick={() => handleSelectPage(pageIndex - 1)} aria-label={isFa ? 'صفحه قبل' : 'Previous page'} className="h-8 w-8 rounded-[var(--vr-radius-sm)] border border-[var(--vr-border-strong)] bg-[var(--vr-surface)] text-[var(--vr-ink)] disabled:opacity-40 cursor-pointer">‹</button>
+              <span className="text-[11px] text-[var(--vr-muted)] whitespace-nowrap">{isFa ? 'صفحه' : 'Page'}</span>
+              <input
+                type="number"
+                disabled={!canNavigatePages}
+                min={1}
+                max={pageCount}
+                value={pageIndex + 1}
+                onChange={(event) => {
+                  const next = Number(event.target.value);
+                  if (Number.isFinite(next) && next >= 1 && next <= pageCount) handleSelectPage(next - 1);
                 }}
-                title={isFa ? 'صفحه جدید' : 'Add Page'}
-                className="h-7 w-7 rounded-[7px] vd-surface-input inline-flex items-center justify-center cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-              </button>
-            )}
-            {typeof syncedPageIndex === 'number' && !canDraw && (
-              <button
-                type="button"
-                onClick={() => setFollowHostPage(!followHostPage)}
-                className={`h-7 px-2 rounded-[7px] text-[11px] cursor-pointer ${
-                  followHostPage
-                    ? 'bg-[#502D55]/15 dark:bg-[#F6DBC0]/20 text-[#502D55] dark:text-[#F6DBC0]'
-                    : 'text-[var(--fv-muted)]'
-                }`}
-              >
-                {followHostPage ? (isFa ? 'همراه مدرس' : 'Synced') : isFa ? 'آزاد' : 'Free'}
-              </button>
-            )}
-          </div>
+                className="w-14 h-8 text-center rounded-[var(--vr-radius-sm)] border border-[var(--vr-border-strong)] bg-[var(--vr-surface)] text-[var(--vr-ink)] text-xs font-mono-tabular"
+                aria-label={isFa ? 'شماره صفحه' : 'Page number'}
+              />
+              <span className="text-[11px] text-[var(--vr-muted)] tabular-nums">/ {formatNumber(pageCount, locale)}</span>
+              <button type="button" disabled={!canNavigatePages || pageIndex >= pageCount - 1} onClick={() => handleSelectPage(pageIndex + 1)} aria-label={isFa ? 'صفحه بعد' : 'Next page'} className="h-8 w-8 rounded-[var(--vr-radius-sm)] border border-[var(--vr-border-strong)] bg-[var(--vr-surface)] text-[var(--vr-ink)] disabled:opacity-40 cursor-pointer">›</button>
+              {typeof syncedPageIndex === 'number' && !canDraw && (
+                <button type="button" onClick={() => setFollowHostPage(!followHostPage)} className={`h-8 px-2 rounded-[var(--vr-radius-sm)] text-[11px] font-semibold cursor-pointer ${followHostPage ? 'bg-[var(--vr-primary-soft)] text-[var(--vr-primary)] dark:text-[var(--vr-peach)]' : 'text-[var(--vr-muted)]'}`}>
+                  {followHostPage ? (isFa ? 'همراه مدرس' : 'Synced') : isFa ? 'آزاد' : 'Free'}
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="flex items-center gap-1 border-s border-[var(--vr-border)] ps-2 shrink-0">
+              {Array.from({ length: pageCount }, (_, p) => (
+                <button key={p} type="button" disabled={!canNavigatePages} onClick={() => handleSelectPage(p)} className={`h-7 px-2 rounded-[var(--vr-radius-sm)] text-xs font-mono-tabular cursor-pointer transition-colors ${pageIndex === p ? 'bg-[var(--vr-primary)] text-[var(--vr-primary-ink)]' : 'border border-[var(--vr-border)] bg-[var(--vr-surface)] text-[var(--vr-muted)]'}`}>
+                  {formatNumber(p + 1, locale)}
+                </button>
+              ))}
+              {canDraw && pageCount < 10 && (
+                <button type="button" disabled={!canNavigatePages} onClick={() => { const next = pageCount; setPageCount((count) => Math.min(10, count + 1)); handleSelectPage(next); }} title={isFa ? 'صفحه جدید' : 'Add Page'} className="h-7 w-7 rounded-[var(--vr-radius-sm)] border border-[var(--vr-border-strong)] bg-[var(--vr-surface)] text-[var(--vr-ink)] inline-flex items-center justify-center cursor-pointer">
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              )}
+              {typeof syncedPageIndex === 'number' && !canDraw && (
+                <button type="button" onClick={() => setFollowHostPage(!followHostPage)} className={`h-7 px-2 rounded-[var(--vr-radius-sm)] text-[11px] font-semibold cursor-pointer ${followHostPage ? 'bg-[var(--vr-primary-soft)] text-[var(--vr-primary)] dark:text-[var(--vr-peach)]' : 'text-[var(--vr-muted)]'}`}>
+                  {followHostPage ? (isFa ? 'همراه مدرس' : 'Synced') : isFa ? 'آزاد' : 'Free'}
+                </button>
+              )}
+            </div>
+          ))}
         </div>
       </div>
 
       {/* Drawing Surface */}
-      <div className="relative flex-1 min-h-[340px] rounded-[20px] overflow-hidden border border-[var(--fv-border)] shadow-lg bg-white">
-        {effectiveBackdrop && (
-          <img
-            src={effectiveBackdrop}
-            alt="Whiteboard backdrop"
-            referrerPolicy="no-referrer"
-            className="absolute inset-0 w-full h-full object-contain pointer-events-none opacity-65"
+      <div
+        ref={surfaceContainerRef}
+        dir={explicitSurfaceSize ? 'ltr' : undefined}
+        onScroll={onViewportScroll}
+        onWheel={onViewportWheel}
+        className={
+          explicitSurfaceSize
+            ? 'relative flex-1 min-h-[220px] rounded-[var(--vr-radius-lg)] overflow-auto border border-[var(--vr-border-strong)] shadow-[var(--vr-shadow-sm)] bg-[#E9E4DC] dark:bg-[#0B0910]'
+            : 'relative flex-1 min-h-[240px] rounded-[var(--vr-radius-lg)] overflow-hidden border border-[var(--vr-border-strong)] shadow-[var(--vr-shadow-sm)] bg-white flex items-center justify-center'
+        }
+      >
+        <div
+          className={
+            explicitSurfaceSize
+              ? 'min-w-full min-h-full w-fit h-fit flex items-center justify-center p-3'
+              : 'w-full h-full flex items-center justify-center'
+          }
+        >
+        <div
+          className="relative overflow-hidden bg-white shadow-[var(--vr-shadow-md)] shrink-0"
+          style={
+            explicitSurfaceSize
+              ? { width: `${explicitSurfaceSize.width}px`, height: `${explicitSurfaceSize.height}px` }
+              : surfaceAspectRatio
+                ? { width: `${surfaceSize.width}px`, height: `${surfaceSize.height}px`, maxWidth: '100%', maxHeight: '100%' }
+                : { width: '100%', height: '100%' }
+          }
+        >
+          {effectiveBackdrop && (
+            <img
+              ref={backdropImageRef}
+              src={effectiveBackdrop}
+              alt={documentAssetId ? 'PDF page' : 'Whiteboard backdrop'}
+              referrerPolicy="no-referrer"
+              draggable={false}
+              className="absolute inset-0 w-full h-full pointer-events-none"
+              style={{ objectFit: surfaceAspectRatio ? 'fill' : 'contain', opacity: backdropOpacity }}
+            />
+          )}
+          <canvas
+            ref={staticCanvasRef}
+            width={canvasWidth}
+            height={canvasHeight}
+            className="absolute inset-0 z-10 w-full h-full pointer-events-none bg-transparent"
           />
-        )}
-        <canvas
-          ref={canvasRef}
-          width={LOGICAL_W}
-          height={LOGICAL_H}
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={onPointerUp}
-          onPointerCancel={onPointerUp}
-          onDoubleClick={onDoubleClick}
-          className={`relative z-10 w-full h-full touch-none bg-transparent ${
-            tool === 'select' ? 'cursor-default' : tool === 'text' ? 'cursor-text' : 'cursor-crosshair'
-          }`}
-        />
+          <canvas
+            ref={canvasRef}
+            width={canvasWidth}
+            height={canvasHeight}
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+            onPointerUp={onPointerUp}
+            onPointerCancel={onPointerUp}
+            onDoubleClick={onDoubleClick}
+            className={`relative z-20 w-full h-full bg-transparent ${
+              effectivePanCursor
+                ? isPanning
+                  ? 'cursor-grabbing touch-none'
+                  : 'cursor-grab touch-none'
+                : `touch-none ${tool === 'select' ? 'cursor-default' : tool === 'text' ? 'cursor-text' : 'cursor-crosshair'}`
+            }`}
+          />
 
-        {/* Inline Persian/English RTL-aware Floating Text Editor */}
-        <AnimatePresence>
+          {/* Inline Persian/English RTL-aware Floating Text Editor */}
           {textEditor && (
-            <motion.div
+            <div
               dir="ltr"
-              initial={{ opacity: 0, scale: 0.92, y: 6 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.94 }}
-              transition={{ type: 'spring', stiffness: 420, damping: 28 }}
               style={{ left: `${textEditor.pctX}%`, top: `${textEditor.pctY}%` }}
-              className="absolute z-30 w-72 max-w-[90%] fv-glass rounded-[16px] p-3 shadow-2xl border border-[#935073]/50 space-y-2"
+              className="vr-card-elevated vr-animate-modal absolute z-30 w-72 max-w-[90%] p-3 space-y-2 border-[var(--vr-accent)]"
             >
-              <div className="flex items-center justify-between text-[11px] text-[var(--fv-muted)]">
-                <span className="font-semibold">
+              <div className="flex items-center justify-between text-[11px] text-[var(--vr-muted)]">
+                <span className="font-semibold text-[var(--vr-ink)]">
                   {textEditor.editingObjectId
                     ? isFa
                       ? 'ویرایش متن'
@@ -1264,7 +1512,7 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
                         textDir: textEditor.textDir === 'rtl' ? 'ltr' : textEditor.textDir === 'ltr' ? 'auto' : 'rtl',
                       })
                     }
-                    className="px-1.5 py-0.5 rounded-[6px] bg-[#502D55]/15 dark:bg-[#F6DBC0]/20 text-[#502D55] dark:text-[#F6DBC0] font-medium cursor-pointer"
+                    className="px-1.5 py-0.5 rounded-[var(--vr-radius-sm)] bg-[var(--vr-primary-soft)] text-[var(--vr-primary)] dark:text-[var(--vr-peach)] font-semibold cursor-pointer"
                   >
                     {textEditor.textDir === 'rtl' ? 'RTL' : textEditor.textDir === 'ltr' ? 'LTR' : 'AUTO'}
                   </button>
@@ -1272,7 +1520,7 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
                     aria-label="Inline text size"
                     value={textEditor.fontSize}
                     onChange={(e) => setTextEditor({ ...textEditor, fontSize: Number(e.target.value) })}
-                    className="px-1 py-0.5 rounded-[6px] vd-surface-input"
+                    className="px-1.5 py-0.5 rounded-[var(--vr-radius-sm)] border border-[var(--vr-border-strong)] bg-[var(--vr-surface)] text-[var(--vr-ink)]"
                   >
                     <option value={18}>18</option>
                     <option value={24}>24</option>
@@ -1298,7 +1546,7 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
                   }
                 }}
                 placeholder={isFa ? 'متن خود را بنویسید... (Ctrl+Enter)' : 'Type text... (Ctrl+Enter)'}
-                className="w-full p-2 rounded-[10px] vd-surface-input text-sm resize-y"
+                className="vr-input p-2 text-sm resize-y"
                 style={{ color }}
               />
 
@@ -1306,28 +1554,29 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
                 <button
                   type="button"
                   onClick={() => setTextEditor(null)}
-                  className="h-8 px-3 rounded-[9px] fv-solid-panel text-xs cursor-pointer"
+                  className="h-8 px-3 rounded-[var(--vr-radius-sm)] border border-[var(--vr-border)] bg-[var(--vr-surface-subtle)] text-[var(--vr-ink)] text-xs cursor-pointer"
                 >
                   {isFa ? 'لغو' : 'Cancel'}
                 </button>
                 <button
                   type="button"
                   onClick={commitTextEditor}
-                  className="h-8 px-3 rounded-[9px] vd-btn-primary text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  className="h-8 px-3 rounded-[var(--vr-radius-sm)] bg-[var(--vr-primary)] text-[var(--vr-primary-ink)] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
                 >
                   <Check className="w-3.5 h-3.5" />
                   <span>{isFa ? 'ثبت' : 'Place'}</span>
                 </button>
               </div>
-            </motion.div>
+            </div>
           )}
-        </AnimatePresence>
 
-        {!canDraw && (
-          <div className="absolute bottom-3 start-3 z-20 px-3 py-1.5 rounded-[11px] bg-[#160A1A]/75 backdrop-blur-md text-[#F8F4E9] text-xs">
-            {isFa ? 'فقط مشاهده — برای نوشتن از مدرس اجازه بگیرید' : 'View-only mode'}
-          </div>
-        )}
+          {!canDraw && !explicitSurfaceSize && (
+            <div className="absolute bottom-3 start-3 z-20 px-3 py-1.5 rounded-[var(--vr-radius-md)] bg-[#160A1A]/90 text-[#F8F4E9] text-xs font-medium">
+              {isFa ? 'فقط مشاهده — برای نوشتن از مدرس اجازه بگیرید' : 'View-only mode'}
+            </div>
+          )}
+        </div>
+        </div>
       </div>
     </div>
   );

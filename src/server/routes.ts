@@ -5,7 +5,7 @@ import type { Express, NextFunction, Request, Response } from 'express';
 import multer from 'multer';
 import ExcelJS from 'exceljs';
 import { and, desc, eq, ilike, isNull, sql } from 'drizzle-orm';
-import { db, dbPool } from '../db/index.ts';
+import { db, dbPool, isPostgresConfigured } from '../db/index.ts';
 import {
   aiArtifacts,
   announcements,
@@ -43,15 +43,24 @@ import {
   whiteboardOperations,
 } from '../db/schema.ts';
 import { optionalAuth, requireAuth, requireNonGuest, type AuthRequest } from '../middleware/auth.ts';
-import { CAPABILITIES, ROOM_TOOL_REGISTRY, type SessionTemplate } from '../shared/capabilities.ts';
+import { CAPABILITIES, isPlatformAdminRole, ROOM_TOOL_REGISTRY, type SessionTemplate } from '../shared/capabilities.ts';
 import { registerAdminRoutes } from './adminRoutes.ts';
-import { registerAuthRoutes } from './authRoutes.ts';
+import { registerAuthRoutes, serializeClientUser } from './authRoutes.ts';
+import { getIceConfiguration, getServerTurnDiagnostics } from './ice.ts';
 import { analyzeSessionWithGemini, transcribeAudioWithGemini } from './gemini.ts';
 import { createOrganizationWithDefaults, ensureBaselinePlans, ensurePlatformSettings, syncFirebaseUser } from './seed.ts';
+import {
+  buildStartPayUrl,
+  getPaymentMode,
+  getZarinpalConfig,
+  requestPayment,
+  verifyPayment,
+} from './zarinpal.ts';
 import {
   assertSafeWebhookUrl,
   detectAllowedMimeFromBuffer,
   dispatchWebhookEvent,
+  encryptWebhookSecret,
   ensureStorageDir,
   hashApiKey,
   hashSecret,
@@ -71,7 +80,11 @@ import {
   broadcastToRoom,
   closeAllRoomSockets,
   disconnectParticipant,
+  finalizeExplicitLeave,
   getOnlineMediaStates,
+  getRoomPresentationView,
+  getSignalingArchitectureStatus,
+  registerActiveRoomSession,
   sendToParticipant,
 } from './ws.ts';
 
@@ -120,6 +133,8 @@ async function getOrgAccess(userId: number, organizationId: string) {
         eq(organizationMemberships.userId, userId),
         eq(organizationMemberships.organizationId, organizationId),
         eq(organizationMemberships.status, 'active'),
+        eq(organizations.status, 'active'),
+        eq(organizations.emergencyDisabled, false),
       ),
     );
   return rows[0] ?? null;
@@ -127,6 +142,113 @@ async function getOrgAccess(userId: number, organizationId: string) {
 
 function hasCap(capabilities: string[], required: string): boolean {
   return capabilities.includes(required);
+}
+
+/** A tenant admin may only delegate capabilities they personally possess. */
+function canGrantCapabilities(actorCapabilities: string[], requestedCapabilities: string[]): boolean {
+  const actorSet = new Set(actorCapabilities);
+  return requestedCapabilities.every((capability) => actorSet.has(capability));
+}
+
+type PlanCheckoutPrep =
+  | {
+      ok: true;
+      plan: typeof plans.$inferSelect;
+      billingPeriod: 'monthly' | 'annual';
+      baseAmount: number;
+      discountToman: number;
+      amountToman: number;
+      couponCode: string | null;
+    }
+  | { ok: false; status: number; error: string };
+
+/** Validates the plan, period and coupon for both sandbox and real checkout. */
+async function preparePlanCheckout(body: Record<string, unknown> | undefined | null): Promise<PlanCheckoutPrep> {
+  const planId = Number(body?.['planId']);
+  const billingPeriod: 'monthly' | 'annual' = body?.['billingPeriod'] === 'annual' ? 'annual' : 'monthly';
+  const couponCodeRaw = String(body?.['couponCode'] || '').trim().toUpperCase();
+
+  const [planRow] = await db.select().from(plans).where(eq(plans.id, planId));
+  if (!planRow || !planRow.isActive || planRow.isArchived) {
+    return { ok: false, status: 404, error: 'Plan not found or inactive' };
+  }
+
+  const baseAmount = billingPeriod === 'annual' ? planRow.annualToman : planRow.monthlyToman;
+  let discountToman = 0;
+  let appliedCouponCode: string | null = null;
+
+  if (couponCodeRaw) {
+    const [coupon] = await db
+      .select()
+      .from(platformCoupons)
+      .where(eq(platformCoupons.code, couponCodeRaw))
+      .limit(1);
+    const now = Date.now();
+    if (
+      !coupon ||
+      !coupon.active ||
+      coupon.usedCount >= coupon.maxUses ||
+      (coupon.startsAt && new Date(coupon.startsAt).getTime() > now) ||
+      (coupon.expiresAt && new Date(coupon.expiresAt).getTime() <= now) ||
+      (coupon.allowedPlanSlugs.length > 0 && !coupon.allowedPlanSlugs.includes(planRow.slug))
+    ) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'کد تخفیف معتبر نیست یا برای این پلن قابل استفاده نمی‌باشد.',
+      };
+    }
+    appliedCouponCode = coupon.code;
+    discountToman =
+      coupon.discountType === 'percent'
+        ? Math.round((baseAmount * Math.min(100, coupon.discountValue)) / 100)
+        : Math.min(baseAmount, coupon.discountValue);
+  }
+
+  return {
+    ok: true,
+    plan: planRow,
+    billingPeriod,
+    baseAmount,
+    discountToman,
+    amountToman: Math.max(0, baseAmount - discountToman),
+    couponCode: appliedCouponCode,
+  };
+}
+
+/** Public base URL of this deployment, used to build gateway callbacks. */
+function appBaseUrl(req: Request): string {
+  const configured = (process.env['APP_URL'] || '').trim();
+  const base = configured || `${req.protocol}://${req.get('host')}`;
+  return base.replace(/\/+$/, '');
+}
+
+/** Records coupon usage exactly once, right before an upgrade is granted. */
+async function redeemPlatformCoupon(params: {
+  couponCode: string | null;
+  organizationId: string;
+  userId: number | null;
+  paymentId: string;
+  discountToman: number;
+}) {
+  if (!params.couponCode) return;
+  const [coupon] = await db
+    .select()
+    .from(platformCoupons)
+    .where(eq(platformCoupons.code, params.couponCode))
+    .limit(1);
+  if (!coupon) return;
+  await db
+    .update(platformCoupons)
+    .set({ usedCount: coupon.usedCount + 1 })
+    .where(eq(platformCoupons.id, coupon.id));
+  await db.insert(platformCouponRedemptions).values({
+    couponId: coupon.id,
+    organizationId: params.organizationId,
+    userId: params.userId,
+    paymentId: params.paymentId,
+    discountToman: params.discountToman,
+  });
 }
 
 async function getOrgPlanEntitlements(organizationId: string) {
@@ -263,14 +385,46 @@ export function registerRoutes(app: Express) {
   // Enforce non-guest access on all organization-scoped routes
   app.use('/api/orgs', requireAuth, requireNonGuest);
 
-  // Healthcheck for Railway / Kubernetes / Uptime monitors
+  // Liveness probe: no database dependency, safe for Railway health checks.
+  app.get('/api/health/live', (_req, res) => {
+    const sig = getSignalingArchitectureStatus();
+    const turn = getServerTurnDiagnostics();
+    res.json({
+      ok: true,
+      service: 'vornroom',
+      uptimeSeconds: Math.round(process.uptime()),
+      signaling: sig,
+      turn: { hasTurn: turn.hasTurn, mode: turn.mode },
+    });
+  });
+
+  // Readiness probe for Railway / Kubernetes / Uptime monitors
   app.get('/api/health', async (_req, res) => {
+    const sig = getSignalingArchitectureStatus();
+    const turn = getServerTurnDiagnostics();
     try {
+      if (!isPostgresConfigured) {
+        res.status(503).json({
+          ok: false,
+          service: 'vornroom',
+          db: 'not_configured',
+          signaling: sig,
+          turn: { hasTurn: turn.hasTurn, mode: turn.mode },
+        });
+        return;
+      }
       await dbPool.query('SELECT 1');
-      res.json({ ok: true, service: 'vornroom', db: 'connected', timestamp: new Date().toISOString() });
+      res.json({
+        ok: true,
+        service: 'vornroom',
+        db: 'connected',
+        signaling: sig,
+        turn: { hasTurn: turn.hasTurn, mode: turn.mode },
+        timestamp: new Date().toISOString(),
+      });
     } catch (error) {
       console.error('Healthcheck DB failure:', error);
-      res.status(503).json({ ok: false, service: 'vornroom', db: 'error' });
+      res.status(503).json({ ok: false, service: 'vornroom', db: 'error', signaling: sig });
     }
   });
 
@@ -289,6 +443,7 @@ export function registerRoutes(app: Express) {
           requireStrongPassword: settings.registration.requireStrongPassword,
         },
         featureFlags: settings.featureFlags,
+        paymentMode: getPaymentMode(),
       });
     } catch (error) {
       console.error('Platform config error:', error);
@@ -300,7 +455,11 @@ export function registerRoutes(app: Express) {
     try {
       const all = await db.select().from(announcements).orderBy(desc(announcements.createdAt));
       const now = Date.now();
-      const isAdmin = Boolean(req.authUser && !req.authUser.isGuest && req.authUser.platformPermissions.length > 0);
+      const isAdmin = Boolean(
+        req.authUser &&
+          !req.authUser.isGuest &&
+          isPlatformAdminRole(req.authUser.platformRole, req.authUser.isSuperAdmin),
+      );
       const active = all.filter((a) => {
         if (a.status !== 'published') return false;
         if (a.scheduledAt && new Date(a.scheduledAt).getTime() > now) return false;
@@ -478,7 +637,7 @@ export function registerRoutes(app: Express) {
           }),
       );
 
-      res.json({ user: sanitizeUser(userRow as unknown as Record<string, unknown>), organizations: orgSummaries });
+      res.json({ user: serializeClientUser(userRow), organizations: orgSummaries });
     } catch (error) {
       console.error('Failed to load profile:', error);
       res.status(500).json({ error: 'Failed to load profile.' });
@@ -504,7 +663,7 @@ export function registerRoutes(app: Express) {
         .set(patch)
         .where(eq(users.uid, decoded.uid))
         .returning();
-      res.json({ user: updated ? sanitizeUser(updated as unknown as Record<string, unknown>) : null });
+      res.json({ user: updated ? serializeClientUser(updated) : null });
     } catch (error) {
       console.error('Preference update error:', error);
       res.status(500).json({ error: 'Unable to update preferences.' });
@@ -678,6 +837,10 @@ export function registerRoutes(app: Express) {
         res.status(400).json({ error: 'Role name and at least one valid capability are required.' });
         return;
       }
+      if (!canGrantCapabilities(access.role.capabilities, safeCaps)) {
+        res.status(403).json({ error: 'You cannot create a role with permissions you do not have.' });
+        return;
+      }
 
       const [created] = await db
         .insert(roles)
@@ -747,6 +910,10 @@ export function registerRoutes(app: Express) {
         );
         if (safeCaps.length === 0) {
           res.status(400).json({ error: 'At least one valid capability is required.' });
+          return;
+        }
+        if (!canGrantCapabilities(access.role.capabilities, safeCaps)) {
+          res.status(403).json({ error: 'You cannot grant permissions you do not have.' });
           return;
         }
         patch.capabilities = safeCaps;
@@ -911,6 +1078,10 @@ export function registerRoutes(app: Express) {
         res.status(400).json({ error: 'Invalid role selected.' });
         return;
       }
+      if (!canGrantCapabilities(access.role.capabilities, roleRow.capabilities)) {
+        res.status(403).json({ error: 'You cannot assign a role with permissions you do not have.' });
+        return;
+      }
 
       const [existingUser] = await db.select().from(users).where(eq(users.email, email));
       const [inserted] = await db
@@ -1057,6 +1228,10 @@ export function registerRoutes(app: Express) {
         res.status(400).json({ error: 'Valid roleId required' });
         return;
       }
+      if (!canGrantCapabilities(access.role.capabilities, roleRow.capabilities)) {
+        res.status(403).json({ error: 'You cannot assign a role with permissions you do not have.' });
+        return;
+      }
 
       let importedCount = 0;
       for (const r of rows) {
@@ -1140,6 +1315,10 @@ export function registerRoutes(app: Express) {
           .where(and(eq(roles.id, nextRoleId), eq(roles.organizationId, access.org.id)));
         if (!roleRow) {
           res.status(400).json({ error: 'Selected role does not belong to this organization.' });
+          return;
+        }
+        if (!canGrantCapabilities(access.role.capabilities, roleRow.capabilities)) {
+          res.status(403).json({ error: 'You cannot assign a role with permissions you do not have.' });
           return;
         }
         patch.roleId = roleRow.id;
@@ -1586,7 +1765,7 @@ export function registerRoutes(app: Express) {
         .select()
         .from(organizations)
         .where(eq(organizations.id, sessionRow.organizationId));
-      if (!orgRow || orgRow.emergencyDisabled) {
+      if (!orgRow || orgRow.status !== 'active' || orgRow.emergencyDisabled) {
         res.status(403).json({ error: 'Workspace access is currently suspended.' });
         return;
       }
@@ -1727,6 +1906,9 @@ export function registerRoutes(app: Express) {
             .update(sessionParticipants)
             .set({
               displayName,
+              role,
+              roomCapabilities: capabilities,
+              canDrawWhiteboard: isOrgHost || role === 'moderator' || existing[0].canDrawWhiteboard,
               // A participant the host removed must be admitted again, not re-enter straight away.
               status:
                 existing[0].status === 'joined'
@@ -1759,15 +1941,28 @@ export function registerRoutes(app: Express) {
         participantRow = inserted;
       }
 
+      const resolvedParticipantKey = participantRow.userId
+        ? `u_${participantRow.userId}`
+        : participantRow.guestId || participantKey;
+      const roomSessionId = crypto.randomUUID();
+      registerActiveRoomSession(sessionRow.id, resolvedParticipantKey, roomSessionId);
+
       const roomToken = signRoomToken({
         sessionId: sessionRow.id,
         organizationId: sessionRow.organizationId,
         participantId: participantRow.id,
-        participantKey: participantRow.userId ? `u_${participantRow.userId}` : participantRow.guestId || participantKey,
+        participantKey: resolvedParticipantKey,
+        roomSessionId,
         displayName: participantRow.displayName,
         role: participantRow.role as 'host' | 'moderator' | 'participant' | 'guest',
         capabilities: participantRow.roomCapabilities,
       });
+
+      const participantWithKey = {
+        ...participantRow,
+        participantKey: resolvedParticipantKey,
+        roomSessionId,
+      };
 
       if (initialStatus === 'joined') {
         void dispatchWebhookEvent(sessionRow.organizationId, 'participant.joined', {
@@ -1781,8 +1976,12 @@ export function registerRoutes(app: Express) {
 
       res.json({
         roomToken,
-        participant: participantRow,
-        session: sessionRow,
+        roomSessionId,
+        participant: participantWithKey,
+        session: {
+          ...sessionRow,
+          activeDocumentView: getRoomPresentationView(sessionRow.id, sessionRow),
+        },
         organization: {
           id: orgRow.id,
           name: orgRow.name,
@@ -1793,6 +1992,48 @@ export function registerRoutes(app: Express) {
       console.error('Join room error:', error);
       res.status(500).json({ error: 'Failed to join session.' });
     }
+  });
+
+  // Explicit leave endpoint (supports standard fetch + navigator.sendBeacon keepalive)
+  app.post('/api/rooms/:sessionId/leave', async (req, res) => {
+    try {
+      const headerToken = req.headers['x-room-token'];
+      const bodyToken =
+        req.body && typeof req.body === 'object' && typeof (req.body as Record<string, unknown>)['roomToken'] === 'string'
+          ? String((req.body as Record<string, unknown>)['roomToken'])
+          : '';
+      const rawToken = Array.isArray(headerToken) ? headerToken[0] : headerToken || bodyToken;
+      if (!rawToken) {
+        res.status(401).json({ error: 'Missing room token' });
+        return;
+      }
+      const verified = verifyRoomToken(rawToken);
+      if (!verified || verified.sessionId !== req.params['sessionId']) {
+        res.status(401).json({ error: 'Invalid or expired room token' });
+        return;
+      }
+      await finalizeExplicitLeave(
+        verified.sessionId,
+        verified.participantId,
+        verified.participantKey,
+        verified.roomSessionId,
+      );
+      res.json({ ok: true });
+    } catch (error) {
+      console.error('Explicit room leave error:', error);
+      res.status(500).json({ error: 'Unable to leave session.' });
+    }
+  });
+
+  // ICE (STUN/TURN) servers for WebRTC. TURN credentials are only given to authenticated room members.
+  app.get('/api/rooms/:sessionId/ice-servers', requireRoomToken, (req: RoomAuthedRequest, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const config = getIceConfiguration(req.roomUser!.participantKey);
+    res.json({
+      iceServers: config.iceServers,
+      diagnostics: config.diagnostics,
+      signaling: getSignalingArchitectureStatus(),
+    });
   });
 
   // Live Room Full Snapshot
@@ -1818,19 +2059,26 @@ export function registerRoutes(app: Express) {
         .from(sessionParticipants)
         .where(eq(sessionParticipants.sessionId, sessionRow.id));
 
-      const me = participants.find((p) => p.id === roomUser.participantId);
-      if (!me || me.status === 'removed' || me.status === 'banned') {
-        res.status(403).json({ error: 'Access revoked' });
+      const meRow = participants.find((p) => p.id === roomUser.participantId);
+      if (!meRow || meRow.status === 'removed' || meRow.status === 'banned' || meRow.status === 'left') {
+        res.status(403).json({ error: meRow?.status === 'left' ? 'Left session' : 'Access revoked' });
         return;
       }
+      const me = {
+        ...meRow,
+        participantKey: meRow.userId ? `u_${meRow.userId}` : meRow.guestId || meRow.id,
+        ...(roomUser.roomSessionId ? { roomSessionId: roomUser.roomSessionId } : {}),
+      };
 
       const mediaStates = getOnlineMediaStates(sessionRow.id);
       const mappedParticipants = participants.map((p) => {
         const key = p.userId ? `u_${p.userId}` : p.guestId || p.id;
+        const ms = mediaStates[key];
         return {
           ...p,
           participantKey: key,
-          ...(mediaStates[key] ?? { isOnline: false, audioEnabled: false, videoEnabled: false, screenSharing: false }),
+          ...(ms ?? { isOnline: false, audioEnabled: false, videoEnabled: false, screenSharing: false }),
+          connectionStatus: ms?.connectionStatus ?? (ms?.isOnline ? 'connected' : 'offline'),
         };
       });
 
@@ -1854,7 +2102,7 @@ export function registerRoutes(app: Express) {
         .select()
         .from(whiteboardOperations)
         .where(eq(whiteboardOperations.sessionId, sessionRow.id))
-        .orderBy(whiteboardOperations.seq);
+        .orderBy(whiteboardOperations.seq, whiteboardOperations.createdAt, whiteboardOperations.id);
 
       const allChat = await db
         .select()
@@ -1930,7 +2178,10 @@ export function registerRoutes(app: Express) {
 
       res.json({
         waiting: false,
-        session: sessionRow,
+        session: {
+          ...sessionRow,
+          activeDocumentView: getRoomPresentationView(sessionRow.id, sessionRow),
+        },
         organization: orgRow,
         me,
         participants: mappedParticipants,
@@ -2079,34 +2330,72 @@ export function registerRoutes(app: Express) {
         return;
       }
 
-      const dir = ensureStorageDir('assets');
+      ensureStorageDir('assets');
       const safeKey = path.join('assets', `${Date.now()}-${crypto.randomBytes(6).toString('hex')}-${path.basename(req.file.originalname).replace(/[^a-zA-Z0-9._-]/g, '_')}`);
       const fullPath = resolveSafeStoragePath(safeKey);
-      fs.writeFileSync(fullPath, req.file.buffer);
+      await fs.promises.writeFile(fullPath, req.file.buffer, { flag: 'wx' });
 
       const visibility = req.body?.visibility === 'private' ? 'private' : 'room_shared';
       const allowDownload = req.body?.allowDownload === 'true' || req.body?.allowDownload === true;
 
-      const [asset] = await db
-        .insert(uploadedAssets)
-        .values({
-          organizationId: roomUser.organizationId,
-          sessionId: roomUser.sessionId,
-          uploaderUserId: sessionRow.hostUserId,
-          filename: req.file.originalname,
-          mimeType: check.mime,
-          sizeBytes: req.file.size,
-          storageKey: safeKey,
-          visibility,
-          allowDownload,
-        })
-        .returning();
+      let asset: typeof uploadedAssets.$inferSelect | undefined;
+      try {
+        const inserted = await db
+          .insert(uploadedAssets)
+          .values({
+            organizationId: roomUser.organizationId,
+            sessionId: roomUser.sessionId,
+            uploaderUserId: sessionRow.hostUserId,
+            filename: req.file.originalname,
+            mimeType: check.mime,
+            sizeBytes: req.file.size,
+            storageKey: safeKey,
+            visibility,
+            allowDownload,
+          })
+          .returning();
+        asset = inserted[0];
+      } catch (error) {
+        // Do not leave an orphaned PDF in the storage volume when metadata fails.
+        await fs.promises.unlink(fullPath).catch(() => undefined);
+        throw error;
+      }
+      if (!asset) {
+        await fs.promises.unlink(fullPath).catch(() => undefined);
+        throw new Error('Uploaded file metadata was not returned by the database.');
+      }
 
       broadcastToRoom(roomUser.sessionId, 'assets:changed', {});
       res.status(201).json({ asset });
     } catch (error) {
       console.error('Upload room file error:', error);
       res.status(500).json({ error: 'File upload failed.' });
+    }
+  });
+
+  app.get('/api/rooms/:sessionId/files/:assetId/view-url', requireRoomToken, async (req: RoomAuthedRequest, res) => {
+    try {
+      const roomUser = req.roomUser!;
+      const [asset] = await db
+        .select()
+        .from(uploadedAssets)
+        .where(and(eq(uploadedAssets.id, req.params['assetId']), eq(uploadedAssets.sessionId, roomUser.sessionId)));
+      if (!asset) {
+        res.status(404).json({ error: 'Asset not found' });
+        return;
+      }
+      if (asset.visibility === 'private' && roomUser.role !== 'host') {
+        res.status(403).json({ error: 'Private asset' });
+        return;
+      }
+      // Preview access is deliberately separate from the download permission.
+      // The browser must be able to read a shared PDF to present it, even when
+      // the host has disabled the normal Download button.
+      const token = signDownloadToken('asset', asset.id, asset.organizationId, 14400, true);
+      res.json({ url: `/api/downloads/${token}` });
+    } catch (error) {
+      console.error('Asset preview URL error:', error);
+      res.status(500).json({ error: 'Unable to issue preview URL.' });
     }
   });
 
@@ -2125,7 +2414,12 @@ export function registerRoutes(app: Express) {
         res.status(403).json({ error: 'Private asset' });
         return;
       }
-      const token = signDownloadToken('asset', asset.id, asset.organizationId, 600);
+      const isHost = roomUser.role === 'host';
+      if (!asset.allowDownload && !isHost) {
+        res.status(403).json({ error: 'Host has disabled downloads for this file.' });
+        return;
+      }
+      const token = signDownloadToken('asset', asset.id, asset.organizationId, 600, isHost);
       res.json({ url: `/api/downloads/${token}` });
     } catch (error) {
       console.error('Signed URL error:', error);
@@ -2149,6 +2443,10 @@ export function registerRoutes(app: Express) {
           res.status(404).end();
           return;
         }
+        if (!asset.allowDownload && verified.allowDownloadOverride !== true) {
+          res.status(403).json({ error: 'Host has disabled downloads for this file.' });
+          return;
+        }
         const full = resolveSafeStoragePath(asset.storageKey);
         if (!fs.existsSync(full)) {
           res.status(404).end();
@@ -2156,8 +2454,10 @@ export function registerRoutes(app: Express) {
         }
         res.setHeader('Content-Type', asset.mimeType);
         res.setHeader('X-Content-Type-Options', 'nosniff');
-        res.setHeader('Content-Security-Policy', 'sandbox');
-        res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(asset.filename)}"`);
+        res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+        res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(asset.filename)}`);
+        res.setHeader('Cache-Control', 'private, no-store');
+        res.setHeader('Accept-Ranges', 'bytes');
         res.sendFile(full);
         return;
       }
@@ -2409,6 +2709,7 @@ export function registerRoutes(app: Express) {
       }
 
       broadcastToRoom(roomUser.sessionId, 'breakouts:changed', {});
+      broadcastToRoom(roomUser.sessionId, 'breakout:sync', { action: 'created' });
       broadcastToRoom(roomUser.sessionId, 'participants:changed', {});
       res.status(201).json({ breakouts: created });
     } catch (error) {
@@ -2437,10 +2738,22 @@ export function registerRoutes(app: Express) {
           return;
         }
       }
-      await db
+      const [updatedParticipant] = await db
         .update(sessionParticipants)
         .set({ breakoutRoomId })
-        .where(and(eq(sessionParticipants.id, participantId), eq(sessionParticipants.sessionId, roomUser.sessionId)));
+        .where(and(eq(sessionParticipants.id, participantId), eq(sessionParticipants.sessionId, roomUser.sessionId)))
+        .returning();
+      if (updatedParticipant) {
+        const targetKey = updatedParticipant.userId
+          ? `u_${updatedParticipant.userId}`
+          : updatedParticipant.guestId || updatedParticipant.id;
+        broadcastToRoom(roomUser.sessionId, 'breakout:sync', {
+          action: 'assigned',
+          participantId,
+          participantKey: targetKey,
+          breakoutRoomId,
+        });
+      }
       broadcastToRoom(roomUser.sessionId, 'participants:changed', {});
       res.json({ ok: true });
     } catch (error) {
@@ -2505,6 +2818,7 @@ export function registerRoutes(app: Express) {
         .set({ breakoutRoomId: null })
         .where(eq(sessionParticipants.sessionId, roomUser.sessionId));
       broadcastToRoom(roomUser.sessionId, 'breakouts:changed', {});
+      broadcastToRoom(roomUser.sessionId, 'breakout:sync', { action: 'closed' });
       broadcastToRoom(roomUser.sessionId, 'participants:changed', {});
       res.json({ ok: true });
     } catch (error) {
@@ -3175,6 +3489,10 @@ export function registerRoutes(app: Express) {
   });
 
   app.post('/api/orgs/:orgId/billing/checkout-sandbox', requireAuth, async (req: AuthRequest, res) => {
+    if (getPaymentMode() !== 'simulation') {
+      res.status(404).json({ error: 'Not found' });
+      return;
+    }
     try {
       const user = await syncFirebaseUser({ uid: req.user!.uid, email: req.user!.email || '' });
       const access = await getOrgAccess(user.id, req.params['orgId']);
@@ -3266,6 +3584,10 @@ export function registerRoutes(app: Express) {
   });
 
   app.post('/api/orgs/:orgId/billing/verify-sandbox', requireAuth, async (req: AuthRequest, res) => {
+    if (getPaymentMode() !== 'simulation') {
+      res.status(404).json({ error: 'Not found' });
+      return;
+    }
     try {
       const user = await syncFirebaseUser({ uid: req.user!.uid, email: req.user!.email || '' });
       const access = await getOrgAccess(user.id, req.params['orgId']);
@@ -3348,6 +3670,259 @@ export function registerRoutes(app: Express) {
     }
   });
 
+  /**
+   * Real checkout for organization plans.
+   * Returns a gateway redirect URL, or `{ simulation: true }` during local
+   * development when no gateway is configured.
+   */
+  app.post('/api/orgs/:orgId/billing/checkout', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const mode = getPaymentMode();
+      if (mode === 'unconfigured') {
+        res.status(503).json({ error: 'درگاه پرداخت هنوز تنظیم نشده است.' });
+        return;
+      }
+      const user = await syncFirebaseUser({ uid: req.user!.uid, email: req.user!.email || '' });
+      const access = await getOrgAccess(user.id, req.params['orgId']);
+      if (!access || !hasCap(access.role.capabilities, CAPABILITIES.BILLING_MANAGE)) {
+        res.status(403).json({ error: 'Forbidden' });
+        return;
+      }
+
+      const prep = await preparePlanCheckout(req.body);
+      if (!prep.ok) {
+        res.status(prep.status).json({ error: prep.error });
+        return;
+      }
+
+      const invoiceNumber = `INV-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+
+      if (mode === 'simulation') {
+        const [payment] = await db
+          .insert(payments)
+          .values({
+            organizationId: access.org.id,
+            userId: user.id,
+            planId: prep.plan.id,
+            billingPeriod: prep.billingPeriod,
+            amountToman: prep.amountToman,
+            discountToman: prep.discountToman,
+            couponCode: prep.couponCode,
+            invoiceNumber,
+            provider: 'sandbox',
+            status: 'pending',
+            referenceCode: `SBX-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
+          })
+          .returning();
+        if (prep.couponCode) {
+          await redeemPlatformCoupon({
+            couponCode: prep.couponCode,
+            organizationId: access.org.id,
+            userId: user.id,
+            paymentId: payment.id,
+            discountToman: prep.discountToman,
+          });
+        }
+        res.status(201).json({ simulation: true, payment });
+        return;
+      }
+
+      const config = getZarinpalConfig();
+      if (!config) {
+        res.status(503).json({ error: 'درگاه پرداخت هنوز تنظیم نشده است.' });
+        return;
+      }
+      if (prep.amountToman <= 0) {
+        res.status(400).json({ error: 'مبلغ قابل پرداخت باید بیشتر از صفر باشد.' });
+        return;
+      }
+
+      const gateway = await requestPayment(config, {
+        amountToman: prep.amountToman,
+        description: `ارتقای پلن ${prep.plan.nameFa} (${prep.billingPeriod === 'annual' ? 'سالانه' : 'ماهانه'})`,
+        callbackUrl: `${appBaseUrl(req)}/api/payments/zarinpal/org`,
+        email: user.email || undefined,
+      });
+      if (!gateway.ok) {
+        res.status(502).json({ error: gateway.error });
+        return;
+      }
+
+      const [payment] = await db
+        .insert(payments)
+        .values({
+          organizationId: access.org.id,
+          userId: user.id,
+          planId: prep.plan.id,
+          billingPeriod: prep.billingPeriod,
+          amountToman: prep.amountToman,
+          discountToman: prep.discountToman,
+          couponCode: prep.couponCode,
+          invoiceNumber,
+          provider: 'zarinpal',
+          status: 'pending',
+          referenceCode: gateway.authority,
+        })
+        .returning();
+
+      res.status(201).json({
+        redirectUrl: buildStartPayUrl(config, gateway.authority),
+        payment: { id: payment.id, amountToman: payment.amountToman },
+      });
+    } catch (error) {
+      console.error('Checkout error:', error);
+      res.status(500).json({ error: 'Failed to initialize checkout.' });
+    }
+  });
+
+  /**
+   * Zarinpal return URL for plan upgrades. The gateway query string is never
+   * trusted: settlement only happens after a server-side verify call.
+   */
+  app.get('/api/payments/zarinpal/org', async (req: Request, res: Response) => {
+    const failed = () => res.redirect(302, '/dashboard?billing=failed');
+    const success = () => res.redirect(302, '/dashboard?billing=success');
+
+    try {
+      if (getPaymentMode() !== 'zarinpal') {
+        res.status(404).end();
+        return;
+      }
+
+      const authority = String(req.query['Authority'] ?? req.query['authority'] ?? '');
+      const status = String(req.query['Status'] ?? req.query['status'] ?? '').toUpperCase();
+      if (!authority) {
+        failed();
+        return;
+      }
+
+      const [payment] = await db
+        .select()
+        .from(payments)
+        .where(and(eq(payments.referenceCode, authority), eq(payments.provider, 'zarinpal')))
+        .limit(1);
+      if (!payment) {
+        failed();
+        return;
+      }
+      if (payment.status === 'verified') {
+        success();
+        return;
+      }
+      if (payment.status !== 'pending') {
+        failed();
+        return;
+      }
+
+      if (status !== 'OK') {
+        await db
+          .update(payments)
+          .set({ status: 'cancelled' })
+          .where(and(eq(payments.id, payment.id), eq(payments.status, 'pending')));
+        failed();
+        return;
+      }
+
+      const config = getZarinpalConfig();
+      if (!config) {
+        failed();
+        return;
+      }
+
+      const verified = await verifyPayment(config, { amountToman: payment.amountToman, authority });
+      if (!verified.ok) {
+        await db
+          .update(payments)
+          .set({ status: 'failed' })
+          .where(and(eq(payments.id, payment.id), eq(payments.status, 'pending')));
+        failed();
+        return;
+      }
+
+      // Atomic claim: a replayed callback can never create a second subscription.
+      const [claimed] = await db
+        .update(payments)
+        .set({
+          status: 'verified',
+          metadata: {
+            ...payment.metadata,
+            zarinpalAuthority: authority,
+            zarinpalRefId: verified.refId,
+            verifiedAt: new Date().toISOString(),
+          },
+        })
+        .where(and(eq(payments.id, payment.id), eq(payments.status, 'pending')))
+        .returning();
+
+      if (!claimed) {
+        const [current] = await db.select().from(payments).where(eq(payments.id, payment.id)).limit(1);
+        if (current?.status === 'verified') success();
+        else failed();
+        return;
+      }
+
+      const [planRow] = await db.select().from(plans).where(eq(plans.id, payment.planId)).limit(1);
+      const periodDays = payment.billingPeriod === 'annual' ? 365 : 30;
+
+      let sub: typeof subscriptions.$inferSelect;
+      try {
+        [sub] = await db
+          .insert(subscriptions)
+          .values({
+            organizationId: payment.organizationId,
+            planId: payment.planId,
+            billingPeriod: payment.billingPeriod,
+            status: 'active',
+            priceSnapshotToman: payment.amountToman,
+            planVersion: planRow?.version ?? 1,
+            discountToman: payment.discountToman || 0,
+            currentPeriodEnd: new Date(Date.now() + periodDays * 86400 * 1000),
+          })
+          .returning();
+      } catch (err) {
+        // Release the claim so a later replay can still settle this payment.
+        await db.update(payments).set({ status: 'pending' }).where(eq(payments.id, payment.id));
+        console.error('Zarinpal org settlement failed:', err);
+        failed();
+        return;
+      }
+
+      await db.update(payments).set({ subscriptionId: sub.id }).where(eq(payments.id, payment.id));
+
+      try {
+        await redeemPlatformCoupon({
+          couponCode: payment.couponCode,
+          organizationId: payment.organizationId,
+          userId: payment.userId,
+          paymentId: payment.id,
+          discountToman: payment.discountToman,
+        });
+      } catch (err) {
+        console.error('Coupon redemption failed after settlement:', err);
+      }
+
+      await recordAuditEvent({
+        organizationId: payment.organizationId,
+        actorUserId: payment.userId,
+        actorEmail: null,
+        action: 'billing.zarinpal_verified',
+        targetType: 'subscription',
+        targetId: sub.id,
+        metadata: {
+          authority,
+          refId: verified.refId,
+          amountToman: payment.amountToman,
+          discountToman: payment.discountToman,
+        },
+      });
+
+      success();
+    } catch (error) {
+      console.error('Zarinpal org callback error:', error);
+      failed();
+    }
+  });
+
   // API Keys, Webhooks & Audit Events
   app.get('/api/orgs/:orgId/api-keys', requireAuth, async (req: AuthRequest, res) => {
     try {
@@ -3371,7 +3946,13 @@ export function registerRoutes(app: Express) {
         .orderBy(desc(apiKeys.createdAt));
 
       const hooks = await db
-        .select()
+        .select({
+          id: webhookEndpoints.id,
+          url: webhookEndpoints.url,
+          events: webhookEndpoints.events,
+          active: webhookEndpoints.active,
+          createdAt: webhookEndpoints.createdAt,
+        })
         .from(webhookEndpoints)
         .where(eq(webhookEndpoints.organizationId, access.org.id));
       const deliveries = await db
@@ -3402,7 +3983,15 @@ export function registerRoutes(app: Express) {
         return;
       }
       const name = String(req.body?.name || 'Integration Key').trim().slice(0, 80);
-      const scopes = Array.isArray(req.body?.scopes) ? req.body.scopes.map(String) : ['sessions:read', 'attendance:read'];
+      const allowedScopes = new Set(['sessions:read', 'attendance:read']);
+      const requestedScopes: string[] = Array.isArray(req.body?.scopes)
+        ? [...new Set<string>(req.body.scopes.map((s: unknown) => String(s)))]
+        : ['sessions:read', 'attendance:read'];
+      if (requestedScopes.some((scope) => !allowedScopes.has(scope))) {
+        res.status(400).json({ error: 'One or more API scopes are unsupported.' });
+        return;
+      }
+      const scopes = requestedScopes;
       const rawKey = `fv_live_${crypto.randomBytes(24).toString('base64url')}`;
       const [created] = await db
         .insert(apiKeys)
@@ -3469,16 +4058,33 @@ export function registerRoutes(app: Express) {
       }
       const events = Array.isArray(req.body?.events) ? req.body.events.map(String) : ['session.created', 'session.ended'];
       const secret = crypto.randomBytes(20).toString('hex');
+      let encryptedSecret: string;
+      try {
+        encryptedSecret = encryptWebhookSecret(secret);
+      } catch (keyError) {
+        console.error('Webhook encryption is not configured:', keyError);
+        res.status(503).json({ error: 'برای ساخت وب‌هوک، WEBHOOK_SECRET_KEY را در تنظیمات سرور قرار دهید.' });
+        return;
+      }
       const [hook] = await db
         .insert(webhookEndpoints)
         .values({
           organizationId: access.org.id,
           url: safeUrl.toString(),
-          secretHash: secret,
+          secretHash: encryptedSecret,
           events,
         })
         .returning();
-      res.status(201).json({ webhook: hook, signingSecretOnce: secret });
+      res.status(201).json({
+        webhook: {
+          id: hook.id,
+          url: hook.url,
+          events: hook.events,
+          active: hook.active,
+          createdAt: hook.createdAt,
+        },
+        signingSecretOnce: secret,
+      });
     } catch (error) {
       console.error('Webhook create error:', error);
       res.status(500).json({ error: 'Unable to register webhook.' });
@@ -3524,8 +4130,17 @@ export function registerRoutes(app: Express) {
         res.status(401).json({ error: 'Invalid or revoked API key' });
         return;
       }
+      const [orgRow] = await db
+        .select({ status: organizations.status, emergencyDisabled: organizations.emergencyDisabled })
+        .from(organizations)
+        .where(eq(organizations.id, keyRow.organizationId))
+        .limit(1);
+      if (!orgRow || orgRow.status !== 'active' || orgRow.emergencyDisabled) {
+        res.status(403).json({ error: 'Workspace access is currently suspended.' });
+        return;
+      }
       req.apiKeyOrgId = keyRow.organizationId;
-      req.apiScopes = keyRow.scopes;
+      req.apiScopes = Array.isArray(keyRow.scopes) ? keyRow.scopes : [];
     } catch (error) {
       console.error('Public API key lookup error:', error);
       res.status(503).json({ error: 'Unable to verify API key.' });
@@ -3534,7 +4149,11 @@ export function registerRoutes(app: Express) {
     next();
   });
 
-  app.get('/api/v1/sessions', async (req: Request & { apiKeyOrgId?: string }, res) => {
+  app.get('/api/v1/sessions', async (req: Request & { apiKeyOrgId?: string; apiScopes?: string[] }, res) => {
+    if (!req.apiScopes?.includes('sessions:read')) {
+      res.status(403).json({ error: 'API key does not have sessions:read scope.' });
+      return;
+    }
     try {
       const list = await db
         .select({
@@ -3553,7 +4172,11 @@ export function registerRoutes(app: Express) {
     }
   });
 
-  app.get('/api/v1/sessions/:sessionId/attendance', async (req: Request & { apiKeyOrgId?: string }, res) => {
+  app.get('/api/v1/sessions/:sessionId/attendance', async (req: Request & { apiKeyOrgId?: string; apiScopes?: string[] }, res) => {
+    if (!req.apiScopes?.includes('attendance:read')) {
+      res.status(403).json({ error: 'API key does not have attendance:read scope.' });
+      return;
+    }
     try {
       const rows = await computeSessionAttendance(req.apiKeyOrgId!, req.params['sessionId']);
       res.json({ data: rows });
@@ -4243,8 +4866,18 @@ export function registerRoutes(app: Express) {
       }
 
       const isFree = calc.totalPaidToman === 0;
-      const ticketCode = `VR-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
-      const paymentRef = `ZRN-${crypto.randomBytes(5).toString('hex').toUpperCase()}`;
+      if (!isFree) {
+        const mode = getPaymentMode();
+        if (mode === 'unconfigured') {
+          res.status(503).json({ error: 'درگاه پرداخت هنوز تنظیم نشده است.' });
+          return;
+        }
+      }
+
+      const ticketCode = `VR-${crypto.randomBytes(16).toString('hex').toUpperCase()}`;
+      const paymentRef = isFree
+        ? `ZRN-${crypto.randomBytes(5).toString('hex').toUpperCase()}`
+        : `PEND-${crypto.randomBytes(5).toString('hex').toUpperCase()}`;
 
       const [registration] = await db
         .insert(webinarRegistrations)
@@ -4270,10 +4903,23 @@ export function registerRoutes(app: Express) {
         .returning();
 
       if (isFree) {
-        await db
+        // Reserve the seats atomically: two people grabbing the last free ticket at the same
+        // moment must not both succeed (the capacity check above is not enough on its own).
+        const reserved = await db
           .update(webinarTickets)
           .set({ soldCount: sql`${webinarTickets.soldCount} + ${calc.quantity}` })
-          .where(eq(webinarTickets.id, calc.ticket.id));
+          .where(
+            and(
+              eq(webinarTickets.id, calc.ticket.id),
+              sql`(${webinarTickets.capacity} IS NULL OR ${webinarTickets.soldCount} + ${calc.quantity} <= ${webinarTickets.capacity})`,
+            ),
+          )
+          .returning({ id: webinarTickets.id });
+        if (reserved.length === 0) {
+          await db.delete(webinarRegistrations).where(eq(webinarRegistrations.id, registration.id));
+          res.status(409).json({ error: 'ظرفیت این بلیط همین الان تموم شد.' });
+          return;
+        }
         if (calc.appliedCoupon) {
           await db
             .update(webinarCoupons)
@@ -4285,6 +4931,47 @@ export function registerRoutes(app: Express) {
           ticketCode: registration.ticketCode,
           totalPaidToman: 0,
         });
+      }
+
+      if (!isFree) {
+        const mode = getPaymentMode();
+        const config = mode === 'zarinpal' ? getZarinpalConfig() : null;
+        if (mode === 'zarinpal' && config) {
+          const gateway = await requestPayment(config, {
+            amountToman: calc.totalPaidToman,
+            description: `بلیط ${calc.ticket.titleFa} — ${calc.sessionRow.title}`,
+            callbackUrl: `${appBaseUrl(req)}/api/payments/zarinpal/webinar`,
+            mobile: phone || undefined,
+            email: email || undefined,
+          });
+          if (!gateway.ok) {
+            await db
+              .update(webinarRegistrations)
+              .set({ paymentStatus: 'failed' })
+              .where(eq(webinarRegistrations.id, registration.id));
+            res.status(502).json({ error: gateway.error });
+            return;
+          }
+          const [updated] = await db
+            .update(webinarRegistrations)
+            .set({ paymentRef: gateway.authority })
+            .where(eq(webinarRegistrations.id, registration.id))
+            .returning();
+          res.status(201).json({
+            registration: {
+              ...updated,
+              ticketTitleFa: calc.ticket.titleFa,
+              ticketTitleEn: calc.ticket.titleEn,
+            },
+            gatewayRequired: true,
+            gateway: {
+              provider: 'zarinpal',
+              redirectUrl: buildStartPayUrl(config, gateway.authority),
+            },
+            joinUrl: null,
+          });
+          return;
+        }
       }
 
       res.status(201).json({
@@ -4300,7 +4987,9 @@ export function registerRoutes(app: Express) {
               provider: 'zarinpal_sandbox',
               paymentRef,
               amountToman: calc.totalPaidToman,
+              simulation: true,
             },
+        simulation: !isFree,
         joinUrl: isFree ? `/room/${calc.sessionRow.id}?ticket=${registration.ticketCode}` : null,
       });
     } catch (error) {
@@ -4310,6 +4999,10 @@ export function registerRoutes(app: Express) {
   });
 
   app.post('/api/public/webinars/payments/:paymentRef/verify', rateLimit('webinar_verify', 30, 60_000), async (req, res) => {
+    if (getPaymentMode() !== 'simulation') {
+      res.status(404).json({ error: 'تراکنش بلیط یافت نشد.' });
+      return;
+    }
     try {
       const outcome = req.body?.outcome === 'failed' ? 'failed' : 'verified';
       const [reg] = await db
@@ -4399,6 +5092,140 @@ export function registerRoutes(app: Express) {
     }
   });
 
+  /**
+   * Zarinpal return URL for public webinar tickets. Settlement happens only
+   * after a server-side verify; the query string alone is never trusted.
+   */
+  app.get('/api/payments/zarinpal/webinar', async (req: Request, res: Response) => {
+    const failed = () => res.redirect(302, '/webinars?payment=failed');
+    const toTicket = (code: string) => res.redirect(302, `/webinars?ticket=${encodeURIComponent(code)}`);
+
+    try {
+      if (getPaymentMode() !== 'zarinpal') {
+        res.status(404).end();
+        return;
+      }
+
+      const authority = String(req.query['Authority'] ?? req.query['authority'] ?? '');
+      const status = String(req.query['Status'] ?? req.query['status'] ?? '').toUpperCase();
+      if (!authority) {
+        failed();
+        return;
+      }
+
+      const [reg] = await db
+        .select()
+        .from(webinarRegistrations)
+        .where(eq(webinarRegistrations.paymentRef, authority));
+      if (!reg) {
+        failed();
+        return;
+      }
+      if (reg.paymentStatus === 'paid' || reg.paymentStatus === 'free') {
+        toTicket(reg.ticketCode);
+        return;
+      }
+      if (reg.paymentStatus !== 'pending') {
+        failed();
+        return;
+      }
+
+      if (status !== 'OK') {
+        await db
+          .update(webinarRegistrations)
+          .set({ paymentStatus: 'failed' })
+          .where(and(eq(webinarRegistrations.id, reg.id), eq(webinarRegistrations.paymentStatus, 'pending')));
+        failed();
+        return;
+      }
+
+      const config = getZarinpalConfig();
+      if (!config) {
+        failed();
+        return;
+      }
+
+      const verified = await verifyPayment(config, { amountToman: reg.totalPaidToman, authority });
+      if (!verified.ok) {
+        await db
+          .update(webinarRegistrations)
+          .set({ paymentStatus: 'failed' })
+          .where(and(eq(webinarRegistrations.id, reg.id), eq(webinarRegistrations.paymentStatus, 'pending')));
+        failed();
+        return;
+      }
+
+      const [ticket] = await db.select().from(webinarTickets).where(eq(webinarTickets.id, reg.ticketId));
+      if (ticket && ticket.capacity !== null && ticket.soldCount + reg.quantity > ticket.capacity) {
+        await db
+          .update(webinarRegistrations)
+          .set({ paymentStatus: 'failed' })
+          .where(and(eq(webinarRegistrations.id, reg.id), eq(webinarRegistrations.paymentStatus, 'pending')));
+        console.error('Zarinpal webinar settlement: capacity exceeded after payment', {
+          registrationId: reg.id,
+          ticketId: reg.ticketId,
+        });
+        failed();
+        return;
+      }
+
+      // Atomic claim: a replayed callback cannot sell the same seat twice.
+      const [updated] = await db
+        .update(webinarRegistrations)
+        .set({ paymentStatus: 'paid', paidAt: new Date() })
+        .where(and(eq(webinarRegistrations.id, reg.id), eq(webinarRegistrations.paymentStatus, 'pending')))
+        .returning();
+      if (!updated) {
+        const [current] = await db
+          .select()
+          .from(webinarRegistrations)
+          .where(eq(webinarRegistrations.id, reg.id))
+          .limit(1);
+        if (current?.paymentStatus === 'paid') toTicket(current.ticketCode);
+        else failed();
+        return;
+      }
+
+      await db
+        .update(webinarTickets)
+        .set({ soldCount: sql`${webinarTickets.soldCount} + ${reg.quantity}` })
+        .where(eq(webinarTickets.id, reg.ticketId));
+
+      if (reg.couponCode) {
+        await db
+          .update(webinarCoupons)
+          .set({ usedCount: sql`${webinarCoupons.usedCount} + 1` })
+          .where(and(eq(webinarCoupons.sessionId, reg.sessionId), eq(webinarCoupons.code, reg.couponCode)));
+      }
+
+      await recordAuditEvent({
+        organizationId: reg.organizationId,
+        sessionId: reg.sessionId,
+        actorEmail: reg.email || reg.phone,
+        action: 'webinar.ticket_paid',
+        targetType: 'webinar_registration',
+        targetId: reg.id,
+        metadata: {
+          paymentRef: authority,
+          zarinpalRefId: verified.refId,
+          totalPaidToman: reg.totalPaidToman,
+          ticketCode: reg.ticketCode,
+        },
+      });
+
+      void dispatchWebhookEvent(reg.organizationId, 'ticket.paid', {
+        sessionId: reg.sessionId,
+        ticketCode: reg.ticketCode,
+        amountToman: reg.totalPaidToman,
+      });
+
+      toTicket(reg.ticketCode);
+    } catch (error) {
+      console.error('Zarinpal webinar callback error:', error);
+      failed();
+    }
+  });
+
   app.get('/api/public/tickets/:ticketCode', rateLimit('ticket_lookup', 30, 60_000), async (req, res) => {
     try {
       const code = String(req.params['ticketCode'] || '').trim().toUpperCase();
@@ -4421,7 +5248,11 @@ export function registerRoutes(app: Express) {
       res.json({
         ticketPass: {
           registration: {
-            ...reg,
+            ticketCode: reg.ticketCode,
+            fullName: reg.fullName,
+            quantity: reg.quantity,
+            totalPaidToman: reg.totalPaidToman,
+            paymentStatus: reg.paymentStatus,
             ticketTitleFa: ticket?.titleFa || 'بلیط',
             ticketTitleEn: ticket?.titleEn || 'Ticket',
           },

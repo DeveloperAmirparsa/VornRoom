@@ -1,17 +1,28 @@
+import 'dotenv/config';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import dotenv from 'dotenv';
 import express from 'express';
 import compression from 'compression';
-import { createServer as createViteServer } from 'vite';
 import { registerRoutes } from './src/server/routes.ts';
 import { attachWebSocketGateway } from './src/server/ws.ts';
 import { recordApiRequestMetric } from './src/server/security.ts';
-
-dotenv.config();
+import { assertDatabaseReady } from './src/db/index.ts';
+import { ensureSuperAdminFromEnv } from './src/server/bootstrapFromEnv.ts';
 
 async function startServer() {
+  if (process.env['NODE_ENV'] === 'production') {
+    const roomSecret = process.env['ROOM_TOKEN_SECRET']?.trim() || '';
+    if (roomSecret.length < 32) {
+      throw new Error('ROOM_TOKEN_SECRET must contain at least 32 characters in production.');
+    }
+  }
+
+  // Validate PostgreSQL and create the configured first super admin before
+  // opening the HTTP port. A failed DB/bootstrap must never look like a healthy deploy.
+  await assertDatabaseReady();
+  await ensureSuperAdminFromEnv();
+
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
@@ -50,6 +61,9 @@ async function startServer() {
   });
 
   if (process.env.NODE_ENV !== 'production') {
+    // Vite is only needed by the dev server; import it lazily so production
+    // containers do not pay for loading it at boot.
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true, hmr: false },
       appType: 'spa',
