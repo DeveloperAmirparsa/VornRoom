@@ -1496,7 +1496,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ onOpenAuth }) => {
               ))}
             </div>
 
-            <p className="hl-note mt-8 max-w-[38rem]">{t.sandboxNotice}</p>
+            <p className="hl-note mt-8 max-w-[38rem]">{t.paymentNotice}</p>
           </>
         )}
       </div>
